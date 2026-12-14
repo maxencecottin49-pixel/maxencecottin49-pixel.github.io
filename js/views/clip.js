@@ -67,7 +67,7 @@ function clipPlayer(src) {
 
 /* ---- Import des vidéos externes (Instagram, YouTube, Vimeo) ----
    Dans l'app Mac, la vidéo est d'abord téléchargée en entier (meilleure qualité, précision à l'image près),
-   rangée dans iCloud Drive › Plateau › <projet> › Vidéos, puis ouverte dans le studio. */
+   rangée dans iCloud Drive › Face Vision › <projet> › Vidéos, puis ouverte dans le studio. */
 const VIDEO_FETCHING = new Set();   // références en cours de téléchargement
 async function videoFetch(ref, project = '') {
   if (ref.path) return ref.path;
@@ -99,7 +99,7 @@ async function videoFetch(ref, project = '') {
       if (!ref.title && r.title) ref.title = r.title;
     }
     ref.path = r.path; if (ref.kind === 'link') ref.kind = 'video'; save();
-    toast('Vidéo importée', r.icloud ? `iCloud Drive › Plateau › ${project || 'Sans projet'} › Vidéos` : 'Dans les médias de Plateau');
+    toast('Vidéo importée', r.icloud ? `iCloud Drive › Face Vision › ${project || 'Sans projet'} › Vidéos` : 'Dans les médias de Plateau');
     return r.path;
   } finally { VIDEO_FETCHING.delete(ref.id); clearInterval(iv); m.close(); }
 }
