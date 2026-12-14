@@ -283,7 +283,7 @@ grant execute on function public.plateau_ok(text), public.plateau_list(text, tim
         const status = h('p', { class: 'gate-note' });
         out.append(
           h('div', { class: 'gate-step' }, h('b', null, '1. Créer la base'), h('span', null, 'Copie le code, colle-le dans Supabase > SQL Editor, puis Run.'),
-            h('button', { class: 'btn sm', type: 'button', onclick: async (ev) => { await navigator.clipboard.writeText(code); ev.target.textContent = 'Copié'; } }, 'Copier le SQL')),
+            h('button', { class: 'btn sm', type: 'button', onclick: async (ev) => { try { await navigator.clipboard.writeText(code); ev.target.textContent = 'Copié'; } catch { let ta = out.querySelector('.gate-sql'); if (!ta) { ta = h('textarea', { class: 'input gate-sql', readonly: true, style: { height: '140px', fontFamily: 'var(--f-mono)', fontSize: '12px' } }); out.prepend(ta); } ta.value = code; ta.focus(); ta.select(); ev.target.textContent = 'Copie-le (⌘C)'; } } }, 'Copier le SQL')),
           h('div', { class: 'gate-step' }, h('b', null, '2. Brancher le site'), h('span', null, 'Télécharge config.js et dépose-le dans ton dépôt GitHub, à la place de l’ancien.'),
             h('button', { class: 'btn sm', type: 'button', onclick: () => download('config.js', conf, 'text/javascript') }, 'Télécharger config.js')),
           h('div', { class: 'gate-step' }, h('b', null, '3. Vérifier'), status,
