@@ -1,10 +1,10 @@
 /* Plateau — composants d'interface */
 'use strict';
 
-function toast(title, body = '', kind = '') {
-  const el = h('div', { class: 'toast ' + kind, role: 'status' }, h('div', null, h('b', null, title), body ? h('span', null, body) : null));
+function toast(title, body = '', kind = '', act = null) {
+  const el = h('div', { class: 'toast ' + kind, role: 'status' }, h('div', null, h('b', null, title), body ? h('span', null, body) : null), act ? h('button', { class: 'btn sm', onclick: () => { el.remove(); act.run(); } }, act.label) : null);
   $('#toasts').append(el);
-  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 320); }, kind === 'err' ? 6500 : 3800);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 320); }, kind === 'err' || act ? 6500 : 3800);
 }
 
 async function notifyUser(title, body) {

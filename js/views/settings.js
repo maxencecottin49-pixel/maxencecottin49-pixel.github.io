@@ -74,22 +74,21 @@ Views.settings = {
       calBox.append(input(s, 'calendarName', { type: 'select', options: [['', 'Calendrier par défaut'], ...cals.map((c) => [c, c])] }, ch));
     }).catch(() => calBox.append(h('span', { class: 'muted' }, 'Calendrier indisponible')));
 
-    /* Base partagée (Plateau en ligne) */
-    if (typeof Cloud !== 'undefined' && (Cloud.native || Cloud.active)) {
-      const rows = [];
-      if (Cloud.active) {
-        rows.push(h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Connecté : ' + Cloud.user), h('small', null, 'Les projets sont partagés avec l’équipe (' + ((DB.members || []).map((m) => m.name).join(', ') || '—') + ').')),
-          Cloud.native ? h('button', { class: 'btn sm', onclick: () => Cloud.disconnect() }, 'Revenir aux données du Mac') : null));
-        if (Cloud.native) rows.push(h('p', { class: 'muted', style: { margin: '4px 0 0', fontSize: '13px' } }, 'Ton fichier plateau.json reste intact sur le Mac (copie de secours).'));
-      } else {
-        const url = h('input', { class: 'input', placeholder: 'https://xxxx.supabase.co', spellcheck: false });
-        const key = h('input', { class: 'input', placeholder: 'Clé publique (anon / publishable)', spellcheck: false });
-        rows.push(h('p', { class: 'muted', style: { margin: '0 0 8px', fontSize: '13px' } }, 'Branche l’app sur la même base que le site : tu gardes toutes les fonctions du Mac, sur les projets de l’équipe. À la première connexion, tes projets du Mac sont ajoutés à la base.'),
-          h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, url, key,
-            h('button', { class: 'btn primary sm', onclick: async (e) => { e.target.disabled = true; try { await Cloud.connect(url.value.trim().replace(/\/+$/, ''), key.value.trim()); } catch (ex) { toast('Base partagée', ex.message, 'err'); e.target.disabled = false; } } }, 'Connecter')));
-      }
-      page.append(section('Base partagée', 'users', 'green', ...rows));
+    /* Disque */
+    if (Bridge.native) {
+      const st = h('small', { class: 'mono' }, '…'), row = h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Dossier des vidéos et photos'), st),
+        h('div', { class: 'row', style: { gap: '6px' } }, h('button', { class: 'btn sm', onclick: () => Bridge.call('storeStatus').then((r) => Bridge.call('reveal', { path: r.root })) }, 'Ouvrir'),
+          h('button', { class: 'btn sm', onclick: async () => { const path = await Bridge.call('pickFolder', { message: 'Où ranger les vidéos et photos de Plateau ?' }); if (path) { await Bridge.call('storeSet', { path }); App.rerender(); } } }, 'Changer')));
+      Bridge.call('storeStatus').then((r) => { st.textContent = r.root + (r.online ? '' : ' (disque débranché)'); }).catch(() => {});
+      page.append(section('Disque', 'folder', 'yellow', row, h('p', { class: 'muted', style: { margin: '4px 0 0', fontSize: '13px' } }, 'Disque débranché : les nouveaux fichiers attendent sur le Mac et se rangent tout seuls quand tu le rebranches.')));
     }
+
+    /* iPhone */
+    const site = 'https://maxencecottin49-pixel.github.io/', phone = /iphone|ipad|android/i.test(navigator.userAgent), alone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    page.append(section('iPhone', 'phone', 'green',
+      h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Synchroniser Mac et iPhone'), h('small', null, 'Par AirDrop ou iCloud Drive. Ce que tu as ajouté des deux côtés est gardé.')), h('button', { class: 'btn primary sm', html: icon('sync') + 'Synchroniser', onclick: () => Sync.sheet() })),
+      alone ? null : h('div', { class: 'set-phone' }, h('div', null, h('b', null, 'Installer sur ton iPhone'), h('ol', null, phone ? null : h('li', null, 'Scanne ce code avec l’appareil photo de l’iPhone.'),
+        h('li', null, 'Dans Safari : Partager, puis « Sur l’écran d’accueil ».'), h('li', null, 'Ouvre toujours Plateau par son icône : c’est là que tes données sont gardées.'))), phone ? null : h('img', { class: 'set-qr', src: 'icons/qr.png', alt: 'Code à scanner pour ouvrir Plateau', width: 132, height: 132 }))));
 
     /* Données */
     page.append(section('Données', 'folder', 'sand',
@@ -136,6 +135,6 @@ Views.settings = {
     let data; try { data = JSON.parse(text); } catch { toast('Fichier invalide', 'Ce n’est pas une sauvegarde Plateau.', 'err'); return; }
     if (!data || !Array.isArray(data.projects)) { toast('Fichier invalide', 'Ce n’est pas une sauvegarde Plateau.', 'err'); return; }
     if (!(await confirmBox('Restaurer cette sauvegarde ?', `Tes données actuelles seront remplacées par celles du fichier (${data.projects.length} projets). Exporte d’abord une sauvegarde si besoin.`, 'Restaurer'))) return;
-    DB = migrate(data); save(); App.applyTheme(); App.go('#/'); toast('Sauvegarde restaurée');
+    DB = migrate(data); Sync.boot(false); save(); App.applyTheme(); App.go('#/'); toast('Sauvegarde restaurée');
   }
 };

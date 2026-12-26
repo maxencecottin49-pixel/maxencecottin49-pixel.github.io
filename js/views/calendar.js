@@ -8,11 +8,10 @@ Views.calendar = {
   open(e) { if (e && e.virtual) { App.go('#/projet/' + e.projectId); return; } Views.calendar.edit(DB.events.find((x) => x.id === e.id)); },
   switcher(cur) {
     const seg = h('div', { class: 'seg big' });
-    for (const [k, l, ic] of [['', 'Agenda de production', 'clap'], ['planning', 'Planning de présence', 'users']]) seg.append(h('button', { class: cur === k ? 'on' : '', html: icon(ic) + l, onclick: () => App.go('#/agenda' + (k ? '?vue=' + k : '')) }));
+    for (const [k, l, ic] of [['', 'Agenda de production', 'clap']]) seg.append(h('button', { class: cur === k ? 'on' : '', html: icon(ic) + l, onclick: () => App.go('#/agenda' + (k ? '?vue=' + k : '')) }));
     return seg;
   },
   render(view, params, query) {
-    if (query.vue === 'planning') { setTimeout(() => App.go('#/personnel')); return; }
     const sel = query.d ? toDate(query.d) : new Date();
     if (!Views.calendar.month || query.d) Views.calendar.month = new Date(sel.getFullYear(), sel.getMonth(), 1);
     const month = Views.calendar.month;

@@ -1,3 +1,4 @@
-# Plateau en ligne
+# Plateau
 
-Application de production audiovisuelle (version web). Les données de l’équipe sont chiffrées avec le mot de passe partagé.
+Application personnelle de production audiovisuelle (version iPhone).
+Le site ne contient que l’interface : les données restent sur le Mac et l’iPhone.

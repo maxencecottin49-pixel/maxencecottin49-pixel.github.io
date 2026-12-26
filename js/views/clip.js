@@ -67,7 +67,7 @@ function clipPlayer(src) {
 
 /* ---- Import des vidéos externes (Instagram, YouTube, Vimeo) ----
    Dans l'app Mac, la vidéo est d'abord téléchargée en entier (meilleure qualité, précision à l'image près),
-   rangée dans iCloud Drive › Face Vision › <projet> › Vidéos, puis ouverte dans le studio. */
+   rangée dans SSD Max › Plateau › <projet> › Vidéos, puis ouverte dans le studio. */
 const VIDEO_FETCHING = new Set();   // références en cours de téléchargement
 async function videoFetch(ref, project = '') {
   if (ref.path) return ref.path;
@@ -99,7 +99,7 @@ async function videoFetch(ref, project = '') {
       if (!ref.title && r.title) ref.title = r.title;
     }
     ref.path = r.path; if (ref.kind === 'link') ref.kind = 'video'; save();
-    toast('Vidéo importée', r.icloud ? `iCloud Drive › Face Vision › ${project || 'Sans projet'} › Vidéos` : 'Dans les médias de Plateau');
+    toast('Vidéo importée', r.disk ? `Sur ton disque › Plateau › ${project || 'Sans projet'}` : 'Disque débranché : gardée sur le Mac en attendant');
     return r.path;
   } finally { VIDEO_FETCHING.delete(ref.id); clearInterval(iv); m.close(); }
 }
@@ -373,7 +373,10 @@ const VideoWatch = {
     const url = ((r.text || '').match(/https?:\/\/\S+/) || [''])[0].replace(/[)>\]"'.,]+$/, '');
     const v = url && parseVideoURL(url);
     if (!v || !['Instagram', 'YouTube', 'Vimeo'].includes(v.provider) || this.seen.has(url)) return;
-    this.seen.add(url); this.show(url, v);
+    this.seen.add(url);
+    const code = (/\/(?:reels?|p|tv)\/([\w-]+)/.exec(url) || [])[1]; // déjà rangé dans une case : rien à proposer
+    if (code && DB.cases.some((c) => c.inspirations.some((x) => String(x.post || x.url || '').includes('/' + code)))) return;
+    this.show(url, v);
   },
   show(url, v) {
     if (this.el) this.el.remove();
@@ -381,10 +384,9 @@ const VideoWatch = {
     const go = async (e) => {
       const m = /#\/projet\/([^/?]+)/.exec(location.hash), cur = m && DB.projects.find((x) => x.id === m[1]);
       const run = (p) => { close(); videoImport(url, p, { onClose: () => App.rerender() }); };
-      if (cur) return run(cur);
-      const list = DB.projects.filter((x) => !x.archived).slice(0, 20);
-      if (!list.length) { toast('Aucun projet', 'Crée un projet pour y importer la vidéo.', 'err'); return; }
-      popMenu(e.currentTarget, list.map((p) => ({ label: p.title, icon: 'clap', run: () => run(p) })));
+      const open = /#\/(?:inspiration|connaissances)\/([^/?]+)(?:\/([^/?]+))?/.exec(location.hash), oc = open && Cases.get(decodeURIComponent(open[1])), og = oc && Cases.group(oc, decodeURIComponent(open[2] || ''));
+      if (!cur) { close(); importThing({ url, here: oc ? { c: oc, g: og ? og.id : '' } : null }); return; }
+      popMenu(e.currentTarget, [{ label: 'Dans ce projet : ' + cur.title, icon: 'clap', run: () => run(cur) }, { label: 'Dans mes cases', icon: 'folder', run: () => { close(); importThing({ url }); } }]);
     };
     const el = h('div', { class: 'vwatch', role: 'status' },
       h('span', { class: 'vwatch-ic', html: icon('video') }),

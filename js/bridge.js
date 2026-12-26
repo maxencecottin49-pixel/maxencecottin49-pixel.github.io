@@ -35,6 +35,9 @@ const Bridge = (() => {
     return idbP;
   }
   async function idbPut(key, blob) { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction('files', 'readwrite'); tx.objectStore('files').put(blob, key); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+  async function previews() { // images venues du Mac : lisibles sous leur chemin d'origine
+    const db = await idb(); await new Promise((res) => { const r = db.transaction('files').objectStore('files').openCursor(IDBKeyRange.bound('mac:', 'mac;')); r.onsuccess = () => { const c = r.result; if (!c) { res(); return; } mediaCache.set(c.key.slice(4), URL.createObjectURL(c.value)); c.continue(); }; r.onerror = () => res(); });
+  }
   async function idbGet(key) { const db = await idb(); return new Promise((res) => { const r = db.transaction('files').objectStore('files').get(key); r.onsuccess = () => res(r.result); r.onerror = () => res(null); }); }
   function pickWebFiles(accept, multiple = true) {
     return new Promise((resolve) => {
@@ -49,7 +52,7 @@ const Bridge = (() => {
 
 
   /* ---- Outils du navigateur (Plateau en ligne) ---- */
-  const srv = (action, payload) => { if (typeof Cloud === 'undefined' || !Cloud.active) throw new Error('Disponible dans Plateau en ligne (connecté) ou dans l’app Mac.'); return Cloud.server(action, payload); };
+  const srv = () => { throw new Error('Disponible dans l’app Mac.'); };
   async function storeBlob(blob) { const key = 'idb:' + uid('m'); await idbPut(key, blob); mediaCache.set(key, URL.createObjectURL(blob)); return { path: key, size: blob.size }; }
   const toBlob = (cv, type = 'image/jpeg', q = 0.92) => new Promise((r) => cv.toBlob(r, type, q));
   const wait = (el, ev) => new Promise((res, rej) => { el.addEventListener(ev, res, { once: true }); el.addEventListener('error', () => rej(new Error('Vidéo illisible dans ce navigateur')), { once: true }); });
@@ -102,8 +105,11 @@ const Bridge = (() => {
   async function blobB64(blob) { const u8 = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
 
   const web = {
-    async load() { return { state: LS.get('plateau.state'), claudeTasks: LS.get('plateau.claudeTasks'), paths: { data: '(navigateur)', media: '(navigateur)', exports: '(téléchargements)' } }; },
-    async save({ json }) { LS.set('plateau.state', json); return true; },
+    async load() {
+      // données et images dans IndexedDB (plus de place que localStorage, important sur iPhone)
+      const kept = await idbGet('etat').catch(() => null); await previews();
+      return { state: kept || LS.get('plateau.state'), claudeTasks: LS.get('plateau.claudeTasks'), paths: { data: '(navigateur)', media: '(navigateur)', exports: '(téléchargements)' } }; },
+    async save({ json }) { await idbPut('etat', json); try { localStorage.removeItem('plateau.state'); } catch { /* */ } return true; },
     async saveClaudeTasks({ json }) { LS.set('plateau.claudeTasks', json); return true; },
     async readClaudeProgress() { return LS.get('plateau.claudeProgress'); },
     async importFiles({ accept }) {
@@ -165,13 +171,13 @@ const Bridge = (() => {
     async setTheme() { return true; },
     async fetchText({ url }) { const r = await fetch(url); return r.text(); },
 
-    /* ---- Plateau en ligne : serveur Supabase ---- */
-    async spotifyCheck() { const st = await srv('status'); if (!st.spotify) throw new Error('Ajoute SPOTIFY_ID et SPOTIFY_SECRET dans Supabase > Edge Functions > Secrets.'); return true; },
+    /* ---- Fonctions réservées à l'app Mac ---- */
+    async spotifyCheck() { const st = await srv('status'); if (!st.spotify) throw new Error('Disponible dans l’app Mac.'); return true; },
     async spotifySearch(o) { return (await srv('spotify', o)).items || []; },
     async secretHas({ name }) { try { const st = await srv('status'); return /^spotify/.test(name) ? !!st.spotify : false; } catch { return false; } },
-    async secretSet() { throw new Error('En ligne, les clés se rangent dans Supabase > Edge Functions > Secrets (SPOTIFY_ID, SPOTIFY_SECRET).'); },
+    async secretSet() { throw new Error('Les clés se rangent dans l’app Mac.'); },
     async secretDelete() { return true; },
-    async aiStatus() { try { const st = await srv('status'); return st.ai ? { ok: true } : { ok: false, reason: 'IA non activée (clé ANTHROPIC_API_KEY dans les secrets Supabase).' }; } catch (e) { return { ok: false, reason: e.message }; } },
+    async aiStatus() { try { const st = await srv('status'); return st.ai ? { ok: true } : { ok: false, reason: 'Disponible dans l’app Mac.' }; } catch (e) { return { ok: false, reason: e.message }; } },
     async aiAsk(o) { return { text: (await srv('ai', { system: o.system, prompt: o.prompt })).text || '' }; },
     async aiImageTags({ path }) { const image = await web.imageDataURL({ path, max: 800 }); return { labels: (await srv('tags', { image })).labels || [] }; },
     async webImage({ url, name }) { const r = await srv('image', { url }); const blob = await (await fetch('data:' + r.type + ';base64,' + r.data)).blob(); const res = await storeBlob(blob); return Object.assign(res, { name: name || r.name || 'image' }); },
@@ -216,6 +222,13 @@ const Bridge = (() => {
       const r = cropRect(v, crop), cv = h('canvas'); cv.width = r.w; cv.height = r.h;
       cv.getContext('2d').drawImage(v, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
       return Object.assign(await storeBlob(await toBlob(cv)), { width: r.w, height: r.h });
+    },
+    async videoFrames({ path, fps, at, w = 96, max = 900 }) {
+      const v = await loadVideo(path), dur = v.duration, n = Math.min(max, Math.max(2, Math.floor(dur * (fps || 10))));
+      const ts = at || Array.from({ length: n }, (_, i) => dur * i / n), cv = h('canvas'); cv.width = w; cv.height = Math.round(w * v.videoHeight / v.videoWidth);
+      const g = cv.getContext('2d'), frames = [];
+      for (const t of ts) { if (t > dur) continue; await seek(v, Math.max(0.001 + frames.length * 1e-6, t)); g.drawImage(v, 0, 0, cv.width, cv.height); frames.push({ t: +t.toFixed(3), u: cv.toDataURL('image/jpeg', at ? 0.72 : 0.5) }); }
+      return { dur, w: cv.width, h: cv.height, frames };
     },
     async trimVideo({ path, start, end, crop }) {
       if (typeof MediaRecorder === 'undefined') throw new Error('Ce navigateur ne sait pas enregistrer de vidéo.');
@@ -315,11 +328,9 @@ const Bridge = (() => {
 
   return {
     native,
-    /* fonctions « serveur » : app Mac ou Plateau en ligne connecté */
-    get full() { return native || (typeof Cloud !== 'undefined' && Cloud.active); },
+    /* fonctions qui ont besoin du Mac */
+    full: native,
     async call(action, payload) {
-      // base partagée active : les données passent par Cloud (sauf lecture locale explicite)
-      if ((action === 'load' || action === 'save') && typeof Cloud !== 'undefined' && Cloud.active && !(payload && payload.local)) return action === 'load' ? Cloud.load() : Cloud.save(payload.json);
       if (native) return callNative(action, payload);
       if (!web[action]) throw new Error('Action indisponible : ' + action);
       return web[action](payload || {});
@@ -330,6 +341,17 @@ const Bridge = (() => {
       if (/^(idb|blob):/.test(path)) return '';
       return fileURL(path);
     },
+    /* App Mac : adresse lisible d'un fichier rangé sur le disque externe */
+    async near(path) {
+      if (!native || !/^\/Volumes\//.test(path || '')) return this.urlFor(path);
+      if (!mediaCache.has(path)) mediaCache.set(path, fileURL((await callNative('local', { path })).path));
+      return mediaCache.get(path);
+    },
+    /* synchro : lire, garder ou relier un fichier de l'appareil */
+    blob: (key) => idbGet(key),
+    async keep(key, blob) { await idbPut(key, new Blob([await blob.arrayBuffer()], { type: blob.type })); if (key.startsWith('mac:')) mediaCache.set(key.slice(4), URL.createObjectURL(blob)); },
+    async link(path, key) { const b = await idbGet(key); if (b) mediaCache.set(path, URL.createObjectURL(b)); },
+    known: (path) => mediaCache.get(path) || '',
     async hydrate(paths) {
       if (native) return;
       for (const p of paths) if (/^idb:/.test(p) && !mediaCache.has(p)) { const b = await idbGet(p); if (b) mediaCache.set(p, URL.createObjectURL(b)); }
@@ -363,3 +385,9 @@ const ICS = {
     return 'https://calendar.google.com/calendar/render?' + p.toString();
   }
 };
+
+/* Filet de sécurité : toute image ou vidéo du disque externe refusée par la page est rechargée depuis sa copie locale */
+if (Bridge.native) document.addEventListener('error', (e) => {
+  const el = e.target, src = el && (el.currentSrc || el.src); if (!src || !/^file:\/\/\/Volumes\//.test(src) || el.dataset.near) return;
+  el.dataset.near = '1'; Bridge.near(decodeURIComponent(new URL(src).pathname)).then((u) => { if (u && u !== src) el.src = u; }).catch(() => {});
+}, true);

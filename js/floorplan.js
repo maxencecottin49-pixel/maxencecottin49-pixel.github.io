@@ -108,7 +108,7 @@ const FloorPlan = (() => {
       case 'softbox': return `<path d="M-0.15 -0.12 L0.15 -0.4 L0.15 0.4 L-0.15 0.12 Z" style="${S({ fill: '#ffc21a', stroke: '#0b0b0b', 'stroke-width': 1 })}" vector-effect="non-scaling-stroke"/>`;
       case 'tube': return `<rect x="${-w / 2 - 0.1}" y="${-hh / 2 - 0.1}" width="${w + 0.2}" height="${hh + 0.2}" rx="${(hh + 0.2) / 2}" style="${S({ fill: col || '#ff2e88', 'fill-opacity': .25 })}"/><rect x="${-w / 2}" y="${-hh / 2}" width="${w}" height="${hh}" rx="${hh / 2}" style="${S({ fill: col || '#ff2e88' })}"/>`;
       case 'reflector': return `<rect x="${-w / 2}" y="${-hh / 2}" width="${w}" height="${hh}" style="${S({ fill: '#e8e8e8', stroke: '#777', 'stroke-width': 1 })}" vector-effect="non-scaling-stroke"/>`;
-      case 'flag': return `<rect x="${-w / 2}" y="${-hh / 2}" width="${w}" height="${hh}" style="${S({ fill: '#0b0b0b', stroke: '#555', 'stroke-width': 1 })}" vector-effect="non-scaling-stroke"/>`;
+      case 'flag': return `<rect x="${-w / 2}" y="${-hh / 2}" width="${w}" height="${hh}" style="${S({ fill: '#0b0b0b', stroke: '#a8a8a3', 'stroke-width': 1.6 })}" vector-effect="non-scaling-stroke"/>`;
       case 'boom': return `<line x1="-1.3" y1="0" x2="-0.1" y2="0" style="${line({ stroke: C.furnLine })}" vector-effect="non-scaling-stroke"/><rect x="-0.12" y="-0.06" width="0.3" height="0.12" rx="0.06" style="${S({ fill: '#ff5fa8', stroke: '#0b0b0b', 'stroke-width': 1 })}" vector-effect="non-scaling-stroke"/>`;
       case 'rail': { let t = ''; for (let x = -w / 2; x <= w / 2 + 1e-6; x += 0.3) t += `<line x1="${n(x)}" y1="-0.2" x2="${n(x)}" y2="0.2" style="${line({ stroke: C.furnLine })}" vector-effect="non-scaling-stroke"/>`; return t + `<line x1="${-w / 2}" y1="-0.12" x2="${w / 2}" y2="-0.12" style="${line({ stroke: C.wall, 'stroke-width': 2 })}" vector-effect="non-scaling-stroke"/><line x1="${-w / 2}" y1="0.12" x2="${w / 2}" y2="0.12" style="${line({ stroke: C.wall, 'stroke-width': 2 })}" vector-effect="non-scaling-stroke"/>`; }
       case 'path': return `<line x1="${-w / 2}" y1="0" x2="${w / 2 - 0.25}" y2="0" style="${S({ stroke: col || '#ff5b24', 'stroke-width': 2.5, 'stroke-dasharray': '7 5' })}" vector-effect="non-scaling-stroke"/><path d="M${w / 2} 0 L${w / 2 - 0.35} -0.18 L${w / 2 - 0.35} 0.18 Z" style="${S({ fill: col || '#ff5b24' })}"/>`;
@@ -671,5 +671,5 @@ const FloorPlan = (() => {
   function newPlan(p) { return { id: uid('fp'), name: 'Plan ' + (p.floorplans.length + 1), scene: '', width: 10, height: 8, notes: '', items: [] }; }
 
   const focus = (p, id) => { current[p.id] = id; };
-  return { TYPES, SENSORS, mount, svgMarkup, standalone, legend, exportPNG, hfov, PRINT, nameOf, focus };
+  return { TYPES, SENSORS, APP, mount, svgMarkup, standalone, legend, exportPNG, hfov, PRINT, nameOf, focus };
 })();

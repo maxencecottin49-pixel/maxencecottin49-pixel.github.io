@@ -15,8 +15,10 @@ const MODULES = [
   { id: 'home', label: 'Accueil', icon: 'home', color: 'lime', shape: 'round', href: '#/' },
   { id: 'projects', label: 'Projets', icon: 'clap', color: 'green', shape: '', href: '#/projets' },
   { id: 'calendar', label: 'Tournages', icon: 'calendar', color: 'blue', shape: 'round', href: '#/agenda' },
-  { id: 'personnel', label: 'Personnel', icon: 'users', color: 'pink', shape: 'round', href: '#/personnel' },
-  { id: 'gear', label: 'Matériel', icon: 'box', color: 'yellow', shape: 'round', href: '#/materiel', hidden: true },
+  { id: 'inspi', label: 'Inspiration', icon: 'image', color: 'orange', shape: 'round', href: '#/inspiration' },
+  { id: 'savoir', label: 'Connaissances', icon: 'bulb', color: 'violet', shape: '', href: '#/connaissances' },
+  { id: 'gear', label: 'Matos', icon: 'camera', color: 'yellow', shape: 'round', href: '#/materiel' },
+  { id: 'personnel', label: 'Personnel', icon: 'users', color: 'pink', shape: 'round', href: '#/personnel', hidden: true },
   { id: 'mail', label: 'Courrier', icon: 'mail', color: 'orange', shape: 'tag', href: '#/courrier' },
   { id: 'claude', label: 'Tâches Claude', icon: 'layers', color: 'violet', shape: 'round', href: '#/claude', hidden: true },
   { id: 'kb', label: 'Savoir', icon: 'book', color: 'violet', shape: '', href: '#/savoir', hidden: true },
@@ -64,6 +66,8 @@ function migrate(db) {
   if (!Array.isArray(db.presence.people)) db.presence.people = [];
   if (!db.presence.cells || typeof db.presence.cells !== 'object') db.presence.cells = {};
   if (!Array.isArray(db.wishlist)) db.wishlist = typeof starterWishlist === 'function' ? starterWishlist() : [];
+  if (typeof Cases !== 'undefined') Cases.migrate(db);
+  if (typeof Gear !== 'undefined') Gear.migrate(db);
   if ((db.settings.mailModeV || 0) < 2) { if (db.settings.mailMode === 'mailapp') db.settings.mailMode = 'direct'; db.settings.mailModeV = 2; }
   db.projects = db.projects.map((p) => { const e = emptyProject(); const out = Object.assign(e, p); out.convocation = Object.assign(e.convocation, p.convocation || {}); ensureSequences(out); return out; });
   return db;
@@ -98,7 +102,7 @@ function upgradeKB(db) {
 }
 
 const persist = debounce(async () => {
-  try { await Bridge.call('save', { json: JSON.stringify(DB) }); setSaveState('Enregistré'); }
+  try { Sync.stamp(); await Bridge.call('save', { json: JSON.stringify(DB) }); setSaveState('Enregistré'); }
   catch (e) { setSaveState('Échec de l’enregistrement'); toast('Enregistrement impossible', e.message, 'err'); }
 }, 450);
 function save(project) { if (project && typeof Versioning !== 'undefined' && Versioning.guard(project)) return; if (project) project.updatedAt = new Date().toISOString(); setSaveState('Enregistrement…'); persist(); }
@@ -120,7 +124,9 @@ async function loadAll() {
   let parsed = null;
   try { parsed = res.state ? JSON.parse(res.state) : null; } catch (e) { console.error(e); }
   DB = migrate(parsed);
-  if (!parsed) { Seed.apply(DB); save(); } else if (parsed.kbVersion !== DB.kbVersion || !parsed.wishlist || (parsed.settings || {}).mailModeV !== 2 || parsed.tplVersion !== 2) save();
+  if (!parsed) Seed.apply(DB);
+  await Sync.start(!parsed);
+  if (!parsed) save(); else if (parsed.kbVersion !== DB.kbVersion || !parsed.wishlist || (parsed.settings || {}).mailModeV !== 2 || parsed.tplVersion !== 2) save();
   try { const t = res.claudeTasks ? JSON.parse(res.claudeTasks) : null; CT.tasks = (t && t.tasks) || []; } catch { CT.tasks = []; }
   if (!res.claudeTasks) { CT.tasks = Seed.claudeTasks(); persistCT(); }
   await refreshClaudeProgress(true);

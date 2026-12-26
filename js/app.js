@@ -1,11 +1,14 @@
 /* Plateau — routeur, barre du haut, recherche, rappels */
 'use strict';
 
+const NAV_PHONE = ['home', 'projects', 'inspi', 'savoir'];   // barre du bas sur téléphone
+
 const App = {
   route: { name: 'home', params: [] },
   routes: [
     [/^#?\/?$/, 'home'], [/^#\/projets$/, 'projects'], [/^#\/projet\/([^/]+)(?:\/([^/]+))?$/, 'project'],
-    [/^#\/agenda$/, 'calendar'], [/^#\/personnel$/, 'personnel'], [/^#\/materiel$/, 'gear'], [/^#\/courrier$/, 'mail'], [/^#\/claude$/, 'claude'],
+    [/^#\/agenda$/, 'calendar'], [/^#\/personnel$/, 'calendar'], [/^#\/materiel$/, 'gear'], [/^#\/courrier$/, 'mail'], [/^#\/claude$/, 'claude'],
+    [/^#\/inspiration(?:\/([^/]+))?(?:\/([^/]+))?$/, 'inspi'], [/^#\/connaissances(?:\/([^/]+))?(?:\/([^/]+))?$/, 'savoir'], [/^#\/ranger(?:\/([^/]+))?$/, 'inbox'], [/^#\/ajouter$/, 'home'],
     [/^#\/savoir(?:\/([^/]+))?$/, 'kb'], [/^#\/ressources(?:\/([^/]+))?$/, 'res'], [/^#\/mediatheque(?:\/([^/]+))?$/, 'media'],
     [/^#\/contacts$/, 'contacts'], [/^#\/reglages$/, 'settings']
   ],
@@ -17,6 +20,8 @@ const App = {
   query() { const q = location.hash.split('?')[1]; return Object.fromEntries(new URLSearchParams(q || '')); },
   go(hash) { if (location.hash === hash) App.render(); else location.hash = hash; },
   render() {
+    // lien partagé depuis le téléphone : #/ajouter?url=…
+    if (/^#\/ajouter/.test(location.hash)) { const q = App.query(), u = [q.url, q.text, q.title].map((x) => (String(x || '').match(/https?:\/\/\S+/) || [''])[0]).find(Boolean) || ''; history.replaceState(null, '', '#/inspiration'); setTimeout(() => addSheet(u, 'inspi'), 60); }
     App.route = App.parse();
     const v = Views[App.route.name] || Views.home;
     const view = $('#view');
@@ -58,18 +63,22 @@ const App = {
     for (const m of MODULES) {
       if (m.hidden) continue;
       const home = m.id === 'home';
-      const a = h('a', { href: m.href, class: (active === m.id ? 'active' : '') + (home ? ' nav-home' : ''), style: { '--mc': home ? 'var(--c-orange)' : colorVar(m.color) }, html: home ? `<span class="brand-tile">${icon('clap')}</span><span class="brand-name">Plateau</span>` : `${icon(m.icon)}<span>${esc(m.label)}</span>` });
+      const a = h('a', { href: m.href, 'data-m': m.id, 'aria-current': active === m.id ? 'page' : null, class: (active === m.id ? 'active' : '') + (home ? ' nav-home' : ''), style: { '--mc': home ? 'var(--c-orange)' : colorVar(m.color) }, html: home ? `<span class="brand-tile">${icon('clap')}</span><span class="brand-name">Plateau</span>` : `${icon(m.icon)}<span>${esc(m.label)}</span>` });
       if (m.id === 'claude') { const n = ClaudeTasks.attentionCount(); if (n) a.append(h('span', { class: 'chip solid', style: { '--cc': 'var(--c-violet)', height: '18px', padding: '0 6px', fontSize: '11px' } }, String(n))); }
       nav.append(a);
     }
+    // téléphone : les autres sections sont rangées sous « Plus »
+    const rest = MODULES.filter((m) => !m.hidden && !NAV_PHONE.includes(m.id));
+    nav.append(h('button', { class: 'nav-more' + (rest.some((m) => m.id === active) || active === 'settings' ? ' active' : ''), html: icon('more') + '<span>Plus</span>', onclick: (e) => popMenu(e.currentTarget, [...rest.map((m) => ({ label: m.label, icon: m.icon, run: () => App.go(m.href) })), '-', { label: 'Réglages', icon: 'faders', run: () => App.go('#/reglages') }]) }));
     const actions = h('div', { class: 'top-actions' },
       h('button', { class: 'btn primary sm create-btn', html: icon('plus') + '<span>Créer</span>', onclick: (e) => popMenu(e.currentTarget, [
+        { label: 'Importer une vidéo ou des photos', icon: 'video', run: () => addSheet() },
         { label: 'Nouveau projet', icon: 'clap', run: () => Views.projects.create() },
         { label: 'Nouvel événement', icon: 'calendar', run: () => Views.calendar.edit({ start: isoLocal(new Date(Date.now() + 864e5)) }) },
         { label: 'Nouveau mail', icon: 'mail', run: () => Views.mail.compose({}) }
       ]) }),
       h('button', { class: 'search-trigger', onclick: Palette.open, html: `${icon('search')}<span>Rechercher</span><kbd>⌘K</kbd>` }),
-      typeof Cloud !== 'undefined' && Cloud.active ? h('button', { class: 'btn sm ghost who', title: 'Compte et équipe', onclick: (e) => Cloud.menu(e.currentTarget), html: icon('user') + '<span>' + esc(Cloud.user) + '</span>' }) : null,
+      h('button', { class: 'btn icon ghost sync-btn', title: 'Synchroniser Mac et iPhone', 'aria-label': 'Synchroniser', onclick: () => Sync.sheet(), html: icon('sync') + (Sync.waiting() ? '<i></i>' : '') }),
       h('button', { class: 'btn icon ghost', title: 'Réglages', onclick: () => App.go('#/reglages'), html: icon('faders') }));
     top.append(brand, nav, actions);
     // Pastille qui glisse vers la section active
@@ -94,16 +103,14 @@ const App = {
   },
 
   async init() {
-    try { if (typeof Cloud !== 'undefined') await Cloud.gate(); await loadAll(); if (typeof Cloud !== 'undefined' && Cloud.active) Cloud.afterLoad(); }
+    try { await loadAll(); }
     catch (e) {
       console.error(e);
-      const off = typeof Cloud !== 'undefined' && Cloud.active && Bridge.native;
-      $('#view').append(h('div', { class: 'page' }, h('h1', { class: 'page-title' }, 'Chargement impossible'), h('p', null, e.message),
-        off ? h('button', { class: 'btn primary', onclick: () => { Cloud.goOffline(); $('#view').innerHTML = ''; App.init(); } }, 'Travailler sur les données du Mac (sans partage)') : null));
+      $('#view').append(h('div', { class: 'page' }, h('h1', { class: 'page-title' }, 'Chargement impossible'), h('p', null, e.message)));
       return;
     }
     App.applyTheme();
-    window.addEventListener('hashchange', App.render);
+    window.addEventListener('hashchange', () => { document.querySelectorAll('.menu').forEach((m) => m.remove()); App.render(); });
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); Palette.open(); }
     });
@@ -162,6 +169,11 @@ const Palette = {
       for (const f of p.floorplans) add('Plan au sol', f.name, p.title, `#/projet/${p.id}/plans`, 'projects');
       for (const l of p.locations) add('Lieu', l.name, `${l.address || ''} · ${p.title}`, `#/projet/${p.id}/production`, 'projects');
     }
+    for (const c of DB.cases || []) {
+      add('Case', c.title, CASE_KINDS[c.kind].label, Cases.href(c), c.kind);
+      for (const it of c.inspirations) add(Cases.isVideo(it) ? 'Vidéo' : 'Photo', Cases.name(it), [c.title, it.note, it.sum && it.sum.resume].filter(Boolean).join(' · ').slice(0, 200), Cases.href(c, it), c.kind);
+    }
+    for (const g of DB.gear) add('Matos', g.name, g.category, '#/materiel', 'gear');
     for (const e of DB.events) add('Agenda', e.title, fmt.dateLong(e.start), '#/agenda?d=' + isoDate(e.start), 'calendar');
     for (const t of CT.tasks) add('Tâche Claude', t.title, t.details || '', '#/claude', 'claude');
     return out;
@@ -200,3 +212,8 @@ window.__errors = [];
 window.addEventListener('error', (e) => window.__errors.push(String(e.message)));
 window.addEventListener('unhandledrejection', (e) => window.__errors.push(String(e.reason && e.reason.message || e.reason)));
 document.addEventListener('DOMContentLoaded', () => App.init());
+/* Version installable (téléphone, ordinateur) : l'interface s'ouvre même sans réseau */
+if (!Bridge.native && 'serviceWorker' in navigator && location.protocol === 'https:') window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+
+/* App en arrière-plan : les animations sont suspendues par macOS, on affiche donc les pages directement */
+{ const set = () => document.documentElement.classList.toggle('is-hidden', document.hidden); document.addEventListener('visibilitychange', set); set(); }

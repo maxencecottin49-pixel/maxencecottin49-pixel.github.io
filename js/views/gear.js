@@ -1,4 +1,4 @@
-/* Plateau — Matériel : ton parc et ce qu'il te reste à acquérir */
+/* Plateau — Matos : ton parc et ce qu'il te reste à acquérir */
 'use strict';
 
 const WISH_PRIOS = ['Essentiel', 'Utile', 'Bonus'];
@@ -42,98 +42,101 @@ function starterWishlist() {
   ];
 }
 
+/* Horizon d'achat : maintenant ou plus tard */
+const WISH_WHEN = [['now', 'Maintenant'], ['later', 'Plus tard']];
+const Gear = {
+  migrate(db) { for (const w of db.wishlist || []) if (!w.when) w.when = w.priority === 'Essentiel' ? 'now' : 'later'; },
+  paid: (l) => sum(l, (g) => (Number(g.value) || 0) * (Number(g.qty) || 1)),
+  cost: (l) => sum(l, (x) => (Number(x.budget) || 0) * (Number(x.qty) || 1)),
+  /* Photo : fichier choisi, collé, ou prise sur la page de la boutique */
+  async setPhoto(o, r) { o.photo = r.path; await Bridge.hydrate([r.path]); o.thumb = await Bridge.call('imageDataURL', { path: r.path, max: 420 }); save(); },
+  /* Ce qu'une page de boutique dit d'elle-même : nom, photo, prix */
+  read(html, url) {
+    const doc = new DOMParser().parseFromString(html, 'text/html'), meta = (...n) => { for (const k of n) { const m = doc.querySelector(`meta[property="${k}"],meta[name="${k}"],meta[itemprop="${k}"]`); if (m && m.content) return m.content.trim(); } return ''; };
+    const o = { name: meta('og:title', 'twitter:title') || (doc.title || '').trim(), image: meta('og:image:secure_url', 'og:image', 'twitter:image'), price: meta('product:price:amount', 'og:price:amount', 'price'), cur: meta('product:price:currency', 'og:price:currency', 'priceCurrency') };
+    const walk = (x) => { if (!x || typeof x !== 'object') return; if (Array.isArray(x)) return x.forEach(walk); if (/Product/.test(String(x['@type']))) { o.name = x.name || o.name; if (!o.image && x.image) o.image = [].concat(x.image)[0]; if (o.image && o.image.url) o.image = o.image.url; const f = [].concat(x.offers || [])[0]; if (f) { const pr = f.price || f.lowPrice || (f.priceSpecification && [].concat(f.priceSpecification)[0].price); if (pr) { o.price = pr; o.cur = f.priceCurrency || o.cur; } } } Object.values(x).forEach(walk); };
+    doc.querySelectorAll('script[type="application/ld+json"]').forEach((s) => { try { walk(JSON.parse(s.textContent)); } catch { /* */ } });
+    const n = parseFloat(String(o.price || '').replace(/\s/g, '').replace(',', '.')); o.price = n > 0 && (!o.cur || /EUR|€/.test(o.cur)) ? n : '';
+    o.name = String(o.name || '').replace(/\s*[|–—-]\s*(amazon|fnac|darty|thomann|digit-photo|miss numerique|boulanger|ldlc|leboncoin|mpb).*$/i, '').slice(0, 110);
+    try { if (o.image) o.image = new URL(o.image, url).href; } catch { o.image = ''; }
+    return o;
+  },
+  async fromLink(url) {
+    const html = Bridge.native ? (await Bridge.call('linkInfo', { url })).html : '';
+    if (!html || html.length < 400) throw new Error('Cette boutique bloque la lecture automatique. Remplis à la main.');
+    return Gear.read(html, url);
+  }
+};
+
+function gearCard(o, wish) {
+  const price = Number(wish ? o.budget : o.value) || 0, q = Number(o.qty) || 1;
+  return h('article', { class: 'mt-card' + (wish ? ' wish' : '') },
+    h('button', { class: 'mt-pic', title: 'Modifier', onclick: () => gearEdit(o, wish) }, o.thumb ? h('img', { src: o.thumb, alt: '', loading: 'lazy' }) : h('span', { html: icon('camera') + '<small>Ajouter une photo</small>' })),
+    h('button', { class: 'mt-t', onclick: () => gearEdit(o, wish) }, h('b', null, o.name || 'Sans nom'), h('small', null, [o.category, q > 1 ? '×' + q : '', wish ? o.how : o.state].filter(Boolean).join(', ')), wish && o.why ? h('span', { class: 'mt-w' }, o.why) : null, o.busy ? h('span', { class: 'mt-w' }, 'Je cherche le prix et la photo…') : null),
+    h('div', { class: 'mt-p' }, price ? h('strong', { class: 'num' }, wish ? (o.seen ? '' : '≈ ') + Shop.money(price * q, o.cur) : fmt.money(price * q)) : h('button', { class: 'mt-miss', onclick: () => gearEdit(o, wish, 'price') }, wish ? 'Ajouter le prix' : 'Prix d’achat ?'),
+      wish ? h('span', { class: 'mt-a' }, h('button', { class: 'btn sm', html: 'Où l’acheter' + icon('down'), onclick: (e) => Shop.menu(o, e.currentTarget) }), !price && !o.busy && Bridge.native ? h('button', { class: 'btn icon sm ghost', title: 'Chercher le prix et la photo', html: icon('search'), onclick: () => Shop.sheet(true, o.when, o.name, o) }) : null,
+        h('button', { class: 'btn icon sm ghost', title: o.when === 'now' ? 'Mettre à plus tard' : 'Mettre à maintenant', html: icon(o.when === 'now' ? 'right' : 'left'), onclick: () => { o.when = o.when === 'now' ? 'later' : 'now'; save(); App.rerender(); } }),
+        h('button', { class: 'btn icon sm ghost', title: 'Je l’ai acheté', html: icon('check'), onclick: () => gearBought(o) })) : null));
+}
+async function gearBought(w) {
+  const v = await formModal({ title: 'Acheté', okLabel: 'Ajouter à mon matos', values: { value: w.budget || '', bought: isoDate(new Date()) }, fields: [{ key: 'value', label: 'Prix payé, à l’unité (€)', type: 'number', full: true }, { key: 'bought', label: 'Date d’achat', type: 'date', full: true }] });
+  if (!v) return;
+  DB.gear.unshift({ id: uid('g'), category: w.category, name: w.name, qty: w.qty || 1, serial: '', bought: v.bought, value: v.value, state: 'Très bon', notes: w.notes || '', link: w.link || '', photo: w.photo || '', thumb: w.thumb || '' });
+  DB.wishlist.splice(DB.wishlist.indexOf(w), 1); save(); App.rerender(); toast('Ajouté à ton matos', w.name);
+}
+function gearEdit(o, wish, focus, seed = '') {
+  const isNew = !o, d = Object.assign(wish ? { id: uid('w'), acquired: false, priority: 'Utile', when: Views.gear.when || 'now', category: 'Caméra', name: seed, why: '', qty: 1, budget: '', how: 'Neuf', link: '', notes: '' } : { id: uid('g'), category: 'Caméra', name: seed, qty: 1, serial: '', bought: '', value: '', state: 'Très bon', notes: '', link: '' }, o ? clone(o) : {});
+  const pic = h('button', { class: 'mt-pic big', type: 'button', title: 'Choisir une photo' }), form = h('div', { class: 'form-grid' });
+  const drawPic = () => { pic.innerHTML = ''; pic.append(d.thumb ? h('img', { src: d.thumb, alt: '' }) : h('span', { html: icon('camera') + '<small>Choisir ou coller une photo</small>' })); };
+  const take = async (r) => { try { await Gear.setPhoto(d, r); drawPic(); } catch (e) { toast('Photo impossible', e.message, 'err'); } };
+  pic.addEventListener('click', async () => { const fs = await Bridge.call('importFiles', { category: 'Image', accept: 'image/*' }).catch(() => []); if (fs && fs[0]) take(Bridge.native ? await Bridge.call('storeCopy', { path: fs[0].path, folder: '@Matos' }) : fs[0]); });
+  const price = wish ? 'budget' : 'value';
+  const draw = () => {
+    form.innerHTML = '';
+    const F = (label, k, opt = {}, cls = '') => { const el = input(d, k, opt); if (focus === 'price' && k === price) setTimeout(() => el.focus(), 60); form.append(field(label, el, cls)); };
+    F('Nom', 'name', { placeholder: 'Sony A7 III' }, 'full'); F(wish ? 'Prix (€)' : 'Prix payé (€)', price, { type: 'number', min: 0, step: '0.01' }); F('Quantité', 'qty', { type: 'number', min: 1 });
+    F('Catégorie', 'category', { type: 'select', options: GEAR_CATS });
+    if (wish) { F('Pour quand', 'when', { type: 'select', options: WISH_WHEN }); F('Achat', 'how', { type: 'select', options: WISH_HOW }); F('Pour quoi faire', 'why', {}, 'full'); }
+    else { F('État', 'state', { type: 'select', options: GEAR_STATES }); F('Acheté le', 'bought', { type: 'date' }); F('N° de série', 'serial'); }
+    F('Notes', 'notes', { type: 'textarea', rows: 2 }, 'full');
+  };
+  const link = h('input', { class: 'input', type: 'url', value: d.link || '', placeholder: 'Lien de la boutique' }), get = h('button', { class: 'btn', type: 'button' }, 'Remplir depuis le lien'), seek = Bridge.native ? h('button', { class: 'btn', type: 'button', html: icon('search') + 'Chercher', title: 'Chercher ce produit en boutique', onclick: () => { m.close(); Shop.sheet(wish, d.when, d.name, isNew ? null : o); } }) : null;
+  link.addEventListener('input', () => { d.link = link.value.trim(); });
+  get.addEventListener('click', async () => {
+    if (!/^https?:\/\//.test(d.link || '')) { toast('Colle d’abord un lien', '', 'err'); link.focus(); return; }
+    get.disabled = true; get.textContent = 'Lecture…';
+    try { const r = await Gear.fromLink(d.link); if (!d.name) d.name = r.name; if (r.price && (wish || !d[price])) d[price] = r.price; draw(); if (r.image && !d.thumb) await take(await Bridge.call('webImage', { url: r.image, folder: '@Matos', name: slugify(d.name || 'photo') })); toast('Rempli depuis la boutique', r.price ? 'Vérifie le prix avant d’acheter.' : 'Prix non affiché par la boutique : ajoute-le.'); }
+    catch (e) { toast('Lecture impossible', e.message, 'err'); }
+    get.disabled = false; get.textContent = 'Remplir depuis le lien';
+  });
+  drawPic(); draw();
+  const L = wish ? DB.wishlist : DB.gear;
+  const m = modal({ title: isNew ? (wish ? 'Ajouter à la wishlist' : 'Ajouter du matos') : 'Modifier', size: 'lg', body: h('div', { class: 'mt-edit' }, h('div', null, pic), h('div', null, h('div', { class: 'mt-link' }, link, get, seek), form)),
+    foot: [isNew ? null : h('button', { class: 'btn ghost danger', onclick: async () => { if (await confirmBox('Retirer « ' + o.name + ' » ?', 'La fiche, son prix et sa photo disparaissent de Plateau.', 'Retirer')) { L.splice(L.indexOf(o), 1); save(); m.close(); App.rerender(); } } }, 'Retirer'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost', onclick: () => m.close() }, 'Annuler'),
+      h('button', { class: 'btn primary', onclick: () => { if (!d.name.trim()) { toast('Donne-lui un nom', '', 'err'); return; } if (wish && o && +d.budget !== +o.budget) d.cur = d.seen = ''; if (o && o.name !== d.name) delete o.tried, delete d.tried; if (isNew) L.unshift(d); else Object.assign(o, d); save(); m.close(); App.rerender(); } }, 'Enregistrer')].filter(Boolean) });
+  m.el.addEventListener('paste', async (e) => { const f = [...(e.clipboardData.files || [])].find((x) => /^image\//.test(x.type)); if (f) { e.preventDefault(); take(await storeDroppedFile(f, '@Matos')); } });
+}
+
 Views.gear = {
-  tab: 'wish',
+  tab: 'owned', when: 'now', cat: '',
   render(view) {
-    const page = h('div', { class: 'page' });
-    const tab = Views.gear.tab, W = DB.wishlist, G = DB.gear;
-    const seg = h('div', { class: 'seg' }, ...[['wish', `À acquérir · ${W.filter((x) => !x.acquired).length}`], ['owned', `Mon matériel · ${G.length}`]].map(([k, l]) => h('button', { class: tab === k ? 'on' : '', onclick: () => { Views.gear.tab = k; App.rerender(); } }, l)));
-    page.append(h('div', { class: 'page-head' },
-      h('div', null, h('h1', { class: 'page-title' }, 'Matériel'), h('p', { class: 'page-sub' }, tab === 'wish' ? 'Ce qu’il te manque, par priorité. Les budgets sont indicatifs : vérifie les prix avant d’acheter.' : 'Ton parc : numéros de série, valeur et état. Utile pour l’assurance et pour remplir le matériel d’un projet.')),
-      h('div', { class: 'actions' }, seg)));
-    if (tab === 'wish') Views.gear.wish(page); else Views.gear.owned(page);
+    const V = Views.gear, G = DB.gear, W = DB.wishlist.filter((x) => !x.acquired), now = W.filter((x) => x.when === 'now'), later = W.filter((x) => x.when !== 'now'), own = V.tab === 'owned';
+    if (!own) setTimeout(Shop.auto, 50); const miss = G.filter((g) => !Number(g.value)).length, page = h('div', { class: 'page mt' });
+    page.append(h('div', { class: 'page-head' }, h('h1', { class: 'page-title' }, 'Matos'), h('div', { class: 'actions' }, h('button', { class: 'btn primary', html: icon('plus') + (own ? 'Ajouter du matos' : 'Ajouter une envie'), onclick: () => { V.when = V.tab === 'later' ? 'later' : 'now'; Bridge.native ? Shop.sheet(!own, V.when) : gearEdit(null, !own); } }))));
+    const T = (k, label, amount, sub) => h('button', { class: 'mt-tab ' + k + (V.tab === k ? ' on' : ''), 'aria-pressed': String(V.tab === k), onclick: () => { V.tab = k; V.cat = ''; App.rerender(); } }, h('span', null, label), h('b', { class: 'num' }, amount), h('small', null, sub));
+    const n = (l, a) => `${l.length} ${a}${l.length > 1 ? 's' : ''}`;
+    page.append(h('div', { class: 'mt-tabs' }, T('owned', 'Je possède', fmt.money(Gear.paid(G)), n(G, 'objet') + (miss ? `, ${miss} sans prix` : '')), T('now', 'Wishlist : maintenant', fmt.money(Gear.cost(now)), n(now, 'objet') + ' à acheter'), T('later', 'Wishlist : plus tard', fmt.money(Gear.cost(later)), n(later, 'objet') + ' pour le futur')));
+    const list = own ? G : V.tab === 'now' ? now : later, cats = GEAR_CATS.filter((c) => list.some((x) => x.category === c));
+    if (cats.length > 1) page.append(h('div', { class: 'kz-filters' }, ...['', ...cats].map((c) => h('button', { class: 'kz-f' + (V.cat === c ? ' on' : ''), onclick: () => { V.cat = c; App.rerender(); } }, c || 'Tout'))));
+    if (!own && W.length) page.append(h('p', { class: 'muted mt-note' }, `Budget total de la wishlist : ${fmt.money(Gear.cost(W))}. Les montants marqués ≈ sont à vérifier en boutique.`));
+    for (const c of cats) { if (V.cat && V.cat !== c) continue; const l = list.filter((x) => x.category === c); page.append(h('h2', { class: 'mt-cat' }, c, h('span', { class: 'num' }, fmt.money(own ? Gear.paid(l) : Gear.cost(l)))), h('div', { class: 'mt-grid' }, ...l.map((x) => gearCard(x, !own)))); }
+    if (!list.length) page.append(emptyState(own ? 'Ajoute ce que tu possèdes, avec le prix que tu as payé.' : 'Rien ici pour l’instant.', own ? 'Ajouter du matos' : 'Ajouter une envie', () => (Bridge.native ? Shop.sheet(!own, V.tab === 'later' ? 'later' : 'now') : gearEdit(null, !own))));
     view.append(page);
-  },
-
-  cost: (arr) => sum(arr, (x) => (Number(x.budget) || 0) * (Number(x.qty) || 1)),
-
-  wish(page) {
-    const W = DB.wishlist;
-    const kpis = h('div', { class: 'gear-kpis' });
-    const drawK = () => {
-      const left = W.filter((x) => !x.acquired);
-      kpis.innerHTML = `
-        <div><b>${fmt.money(Views.gear.cost(left.filter((x) => x.priority === 'Essentiel')))}</b><span>pour l’essentiel restant</span></div>
-        <div><b>${fmt.money(Views.gear.cost(left))}</b><span>pour toute la liste</span></div>
-        <div><b>${W.length - left.length}/${W.length}</b><span>déjà acquis</span></div>`;
-    };
-    drawK(); page.append(kpis);
-
-    // matériel marqué « À acheter » dans les projets et absent de la liste
-    const known = new Set(W.map((x) => norm(x.name)));
-    const spotted = [];
-    for (const p of DB.projects) for (const e of p.equipment) if (e.source === 'À acheter' && e.name && !known.has(norm(e.name))) { known.add(norm(e.name)); spotted.push({ e, p }); }
-    if (spotted.length) {
-      const box = h('div', { class: 'panel', style: { marginBottom: '16px' } }, h('div', { class: 'panel-head' }, h('h3', { class: 'sub' }, 'Repéré dans tes projets'), h('span', { class: 'dim', style: { marginLeft: '8px', fontSize: '12px' } }, 'Marqué « À acheter » dans un onglet Matériel')));
-      for (const { e, p } of spotted) box.append(h('div', { class: 'set-row' }, h('span', null, h('b', null, e.name), h('small', null, `${e.category} · ${p.title}`)),
-        h('button', { class: 'btn sm', html: icon('plus') + 'Ajouter', onclick: () => { W.push({ id: uid('w'), acquired: false, priority: 'Utile', category: e.category || 'Autre', name: e.name, why: 'Pour « ' + p.title + ' »', qty: e.qty || 1, budget: e.cost || '', how: 'Neuf', link: '', notes: e.notes || '' }); save(); App.rerender(); } })));
-      page.append(box);
-    }
-
-    page.append(h('div', { class: 'row wrap', style: { marginBottom: '12px', gap: '8px' } },
-      h('span', { class: 'muted', style: { fontSize: '13px' } }, 'Coche « Acquis » : l’objet rejoint Mon matériel.'), h('span', { class: 'spacer' }),
-      h('button', { class: 'btn sm', html: icon('list') + 'Trier par priorité', onclick: () => { W.sort((a, b) => (a.acquired - b.acquired) || WISH_PRIOS.indexOf(a.priority) - WISH_PRIOS.indexOf(b.priority) || String(a.category).localeCompare(b.category)); save(); App.rerender(); } }),
-      W.length ? null : h('button', { class: 'btn sm', html: icon('plus') + 'Liste de départ', onclick: () => { W.push(...starterWishlist()); save(); App.rerender(); } })));
-
-    page.append(Grid({
-      rows: W, addLabel: 'Ajouter un objet', csvName: 'materiel-a-acquerir', empty: 'Rien à acquérir. Ajoute un objet ou reprends la liste de départ.',
-      rowClass: (r) => (r.acquired ? 'is-ok' : ''),
-      onChange: (row, key) => {
-        if (key === 'acquired') {
-          if (row.acquired && !row.gearId) { const g = { id: uid('g'), category: row.category, name: row.name, qty: row.qty || 1, serial: '', bought: isoDate(new Date()), value: row.budget || '', state: 'Très bon', notes: '' }; DB.gear.push(g); row.gearId = g.id; toast('Ajouté à Mon matériel', row.name); }
-          else if (!row.acquired && row.gearId) { DB.gear = DB.gear.filter((g) => g.id !== row.gearId); row.gearId = ''; }
-        }
-        save(); drawK();
-      },
-      footer: (r) => { const left = r.filter((x) => !x.acquired); return `${left.length} à acquérir · ${fmt.money(Views.gear.cost(left))} restant`; },
-      newRow: () => ({ id: uid('w'), acquired: false, priority: 'Utile', category: 'Caméra', name: '', why: '', qty: 1, budget: '', how: 'Neuf', link: '', notes: '' }),
-      columns: [
-        { key: 'acquired', label: 'Acquis', type: 'check', width: 60 },
-        { key: 'priority', label: 'Priorité', type: 'select', options: WISH_PRIOS, width: 110, color: (v) => PRIO_COLOR[v] },
-        { key: 'category', label: 'Catégorie', type: 'select', options: GEAR_CATS, width: 130 },
-        { key: 'name', label: 'Matériel', width: 280 },
-        { key: 'why', label: 'Pour quoi faire', type: 'textarea', width: 240 },
-        { key: 'qty', label: 'Qté', type: 'number', width: 60 },
-        { key: 'budget', label: 'Budget unit. (€)', type: 'number', width: 110 },
-        { key: 'how', label: 'Achat', type: 'select', options: WISH_HOW, width: 130 },
-        { key: 'link', label: 'Lien', type: 'url', width: 160, placeholder: 'https://' },
-        { key: 'notes', label: 'Notes', type: 'textarea', width: 200 }
-      ]
-    }));
-  },
-
-  owned(page) {
-    const G = DB.gear;
-    page.append(Grid({
-      rows: G, onChange: () => save(), addLabel: 'Ajouter du matériel', csvName: 'mon-materiel', empty: 'Ton parc est vide. Ajoute ce que tu possèdes, ou coche « Acquis » dans la liste à acquérir.',
-      footer: (r) => `${sum(r, (x) => Number(x.qty) || 1)} objets · valeur ${fmt.money(sum(r, (x) => (Number(x.value) || 0) * (Number(x.qty) || 1)))}`,
-      newRow: () => { const last = G[G.length - 1]; return { id: uid('g'), category: last ? last.category : 'Caméra', name: '', qty: 1, serial: '', bought: '', value: '', state: 'Très bon', notes: '' }; },
-      columns: [
-        { key: 'category', label: 'Catégorie', type: 'select', options: GEAR_CATS, width: 130 },
-        { key: 'name', label: 'Matériel', width: 280 },
-        { key: 'qty', label: 'Qté', type: 'number', width: 60 },
-        { key: 'serial', label: 'N° de série', width: 150 },
-        { key: 'bought', label: 'Acheté le', type: 'date', width: 140 },
-        { key: 'value', label: 'Valeur (€)', type: 'number', width: 100 },
-        { key: 'state', label: 'État', type: 'select', options: GEAR_STATES, width: 130 },
-        { key: 'notes', label: 'Notes', type: 'textarea', width: 220 }
-      ]
-    }));
   },
 
   /* Ajoute des objets de ton parc au matériel d'un projet */
   pickInto(p, done) {
-    if (!DB.gear.length) { toast('Ton parc est vide', 'Ajoute ton matériel dans l’onglet Matériel.'); return; }
+    if (!DB.gear.length) { toast('Ton parc est vide', 'Ajoute ton matériel dans l’onglet Matos.'); return; }
     const chosen = new Set();
     const list = h('div', { class: 'gear-pick' });
     for (const cat of GEAR_CATS) {

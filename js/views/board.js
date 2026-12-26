@@ -726,6 +726,7 @@ Views.board = {
     /* ---- Ajouter ---- */
     function addMenu(anchor) {
       popMenu(anchor, [
+        { label: 'Prendre dans Inspiration…', icon: 'star', run: () => pickFromInspiration(p, (files) => addImageItems(files)) },
         { label: 'Chercher des références (IA, Are.na, films)…', icon: 'search', run: () => refSearch(p, { title: 'Références pour « ' + curCat() + ' »', context: [p.mood, p.logline].filter(Boolean).join('. '), folder, multi: true, onPick: (path, r) => addImageItems([{ path: Bridge.native ? path : '', name: r.title || 'Référence' }], Bridge.native ? { url: r.url } : { path: undefined, url: path }) }) },
         '-',
         { label: 'Photos du Mac', icon: 'upload', run: pickFiles },
