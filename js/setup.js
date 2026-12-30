@@ -108,14 +108,14 @@ const Setup = (() => {
   async function written(it) {
     const code = codeOf(it); if (!Bridge.native || !code) return false;
     const a = await Bridge.call('analysis', { code }).catch(() => null); if (!a || !a.data || it.anaAt === a.data.at) return false;
-    const d = a.data; it.anaAt = d.at;
-    if (d.title && !it.title) it.title = d.title;
-    if (d.genre) it.auto = d.genre; if (d.topics) it.topics = d.topics; if (d.label && !it.label) it.label = d.label; if (d.gear) it.gear = d.gear; if (d.compare && !(it.compare && it.compare.mine)) it.compare = clone(d.compare);
+    const d = a.data; it.anaAt = d.at; const own = Cases.find(it.id); if (own) await Cover.apply(own.c, it, d, d.at);
+    if (d.title && (!it.title || (d.was || []).includes(it.title))) it.title = d.title; // « was » : titre trouvé tout seul, à remplacer
+    if (d.genre) it.auto = d.genre; if (d.brief && !(it.brief && it.brief.mine)) await Brief.store(it, d.brief); if (d.topics) it.topics = d.topics; if (d.label && !it.label) it.label = d.label; if (d.gear) it.gear = d.gear; if (d.compare && !(it.compare && it.compare.mine)) it.compare = clone(d.compare);
     if (d.recipe && !(it.recipe && it.recipe.mine)) it.recipe = typeof d.recipe === 'string' ? Recipes.make(Recipes.get(d.recipe)) : clone(d.recipe); if (d.blocks && !it.blocks) it.blocks = d.blocks; if (d.chapters) it.chapters = d.chapters; if (d.move && !(it.move && it.move.mine)) it.move = clone(d.move);
     if (d.sum) it.sum = d.sum;
     if (d.fresh && !(it.tests || []).some((t) => t.done)) it.tests = [];
     if (d.tests && !(it.tests || []).length) it.tests = d.tests.map((t) => ({ id: uid('t'), t, done: false }));
-    if (d.setup) it.setup = { cam: d.setup.cam || {}, plans: [plan(d.setup.items, { name: d.setup.name || 'Schéma lumière', notes: d.setup.notes || '' })], from: 'écrit', people: true };
+    if (d.setup) { const old = it.setup && it.setup.mine ? it.setup.plans.map((p) => ({ ...p, name: 'Ton ancien plan' })) : []; it.setup = { cam: d.setup.cam || {}, plans: [plan(d.setup.items, { name: d.setup.name || 'Schéma lumière', notes: d.setup.notes || '' }), ...old], from: 'écrit', people: true }; } // un plan corrigé à la main reste dans l’éditeur
     if (d.steps && !(it.moments || []).length) { const r = await Bridge.call('videoFrames', { path: it.path, at: d.steps.map((s) => s.t), w: 360 }).catch(() => ({ frames: [] })); it.moments = d.steps.map((s) => ({ id: uid('m'), t: s.t, title: s.x, thumb: (r.frames.find((f) => Math.abs(f.t - s.t) < 0.1) || {}).u || '' })); }
     save(); return true;
   }
@@ -151,7 +151,7 @@ const Setup = (() => {
     paint();
     box.append(h('div', { class: 'su-head' }, h('h2', null, 'Schéma de lumière'), h('button', { class: 'btn sm', html: icon('edit') + 'Modifier', onclick: () => edit(it) }),
       h('button', { class: 'btn icon sm ghost', title: 'Options', html: icon('more'), onclick: (e) => popMenu(e.currentTarget, [
-        ...DB.projects.slice(0, 12).map((x) => ({ label: 'Mettre dans « ' + x.title + ' »', icon: 'clap', run: () => { const n = clone(p); n.id = uid('fp'); n.name = Cases.name(it).slice(0, 40); n.items.forEach((o) => { o.id = uid('o'); }); (x.floorplans = x.floorplans || []).push(n); save(x); toast('Plan ajouté au projet', x.title); } })),
+        ...DB.projects.slice(0, 12).map((x) => ({ label: 'Mettre dans « ' + x.title + ' »', icon: 'clap', run: () => toProject(it, x) })),
         '-', { label: 'Refaire le plan automatiquement', icon: 'sync', run: async () => { if (S.mine && !(await confirmBox('Refaire le plan ?', 'Tes corrections sur ce plan seront remplacées.', 'Refaire'))) return; await make(it); redraw(); } }]) })), pic);
     // réglages caméra : toujours modifiables
     const cam = h('div', { class: 'su-cam' }), known = CAM.some(([k]) => S.cam[k]);
@@ -167,5 +167,8 @@ const Setup = (() => {
     box.append(list, h('p', { class: 'su-from' }, S.mine ? 'Corrigé par toi.' : FROM[S.from] || ''));
     return box;
   }
-  return { flow, make, written, section, edit, mini, camOf, lightsOf, build, isLight };
+  function toProject(it, x) { const n = clone(it.setup.plans[0]); n.id = uid('fp'); n.name = Cases.name(it).slice(0, 40); n.items.forEach((o) => { o.id = uid('o'); }); (x.floorplans = x.floorplans || []).push(n); save(x); toast('Plan ajouté au projet', x.title); }
+  /* Le plan en lecture seule, pour la page résumé */
+  const view = (it) => { const S = it.setup, p = S && S.plans && S.plans[0]; if (!p) return null; return { svg: (sel) => `<svg viewBox="${frame(p, 1.5)}">${FloorPlan.svgMarkup(p, FloorPlan.APP, sel || null, false).replace(/<rect x="0" y="0"[^>]*fill:none[^>]*>/, '')}</svg>`, print: () => `<svg viewBox="${frame(p, 1.5)}">${FloorPlan.svgMarkup(p, FloorPlan.PRINT, null, false).replace(/<rect x="0" y="0"[^>]*fill:none[^>]*>/, '')}</svg>`, note: p.notes || '', cam: CAM.filter(([k]) => S.cam && S.cam[k]).map(([k, l, f]) => [f(S.cam[k]), l]), lights: p.items.filter(isLight) }; };
+  return { CAM, toProject, flow, make, written, section, edit, view, mini, camOf, lightsOf, build, isLight };
 })();

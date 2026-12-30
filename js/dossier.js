@@ -163,6 +163,11 @@ const Dossier = (() => {
         <div class="sign"><div>Fait à <span class="line short"></span><br>le <span class="line short"></span></div><div>Signature précédée de la mention « lu et approuvé »<div class="sigbox"></div></div></div>
         <p class="small">Pour une personne mineure : signature des deux représentants légaux, avec leurs noms et coordonnées.</p></section>`).join('');
     },
+    videos(p, o) {
+      const V = p.videos || [], l = o.list ? V.filter((v) => o.list.includes(v.id)) : V, k = o.grp || 'theme', t = Capsules.time(l);
+      const line = (v) => `<tr><td class="n">${V.indexOf(v) + 1}</td><td><b>${e(v.title)}</b><br><small>${e([k === 'theme' ? '' : v.theme, v.tone, v.dur ? v.dur + ' s' : ''].filter(Boolean).join(', '))}</small></td><td>${nl(v.desc)}${(v.todo || []).map((x) => `<br>☐ ${e(x.x)}`).join('')}</td><td>${nl(v.say)}</td><td class="ck"><i${v.st > 1 ? ' class="on"' : ''}></i></td></tr>`;
+      return `<section class="vlist"><style>.vlist table{table-layout:fixed;width:100%}.vlist td{vertical-align:top}.vlist tr{break-inside:avoid}.vlist h3{break-after:avoid;margin:6mm 0 2mm}.vlist .n{font-weight:800}.vlist .ck i{display:block;width:5mm;height:5mm;border:.4mm solid currentColor;border-radius:1mm;margin:0 auto}.vlist .ck i.on{background:currentColor}</style><h2>Les vidéos</h2><p class="lead">${l.length} vidéo${l.length > 1 ? 's' : ''}${t ? ', ' + t : ''}</p>${Capsules.groups(l, k).map(([g, x]) => `${g ? `<h3>${e(g)}</h3>` : ''}<table><colgroup><col style="width:9mm"><col style="width:36mm"><col style="width:46mm"><col><col style="width:15mm"></colgroup><thead><tr><th>N°</th><th>Vidéo</th><th>À filmer</th><th>Dialogue</th><th>Filmée</th></tr></thead><tbody>${x.map(line).join('')}</tbody></table>`).join('')}</section>`;
+    },
     feuilleService(p, o) {
       const c = o.sheet || (p.callsheets || []).find((x) => o.date && x.date === o.date) || callsheetNew(p, o.date);
       return callsheetHTML(p, c);
@@ -173,7 +178,7 @@ const Dossier = (() => {
   const EMPTY = {
     presentation: (p) => !p.logline && !p.synopsis && !p.intention, equipe: (p) => !p.team.length, planning: (p) => !DB.events.some((x) => x.projectId === p.id),
     lieux: (p) => !p.locations.length, reperages: (p) => !p.locations.length, autorisations: (p) => !p.permits.length, decoupage: (p) => !p.shots.length, storyboard: (p) => !p.shots.length,
-    plans: (p) => !p.floorplans.length, figurants: (p) => !p.extras.length, budget: (p) => !p.budget.length, moodboard: (p, o) => !(o.boards || []).length,
+    videos: (p) => !(p.videos || []).length, plans: (p) => !p.floorplans.length, figurants: (p) => !p.extras.length, budget: (p) => !p.budget.length, moodboard: (p, o) => !(o.boards || []).length,
     scenario: (p) => !(p.script || []).some((b) => String(b.x || '').trim()), ecriture: (p) => !p.logline && !p.synopsis && !p.intention, personnages: (p) => !(p.characters || []).some((c) => String(c.name || '').trim())
   };
 
@@ -403,6 +408,7 @@ ${bgCSS(p)}${opts.screenCSS || ''}</style></head><body>${content}</body></html>`
       ['Découpage technique', ['decoupage'], 'list', 'Le tableau des plans, avec leurs images', 'tpl-dossier'],
       ['Storyboard', ['storyboard'], 'image', 'Les plans en vignettes, 3 par ligne', 'tpl-dossier']] },
     { group: 'Production', color: 'green', items: [
+      ['Liste des vidéos', ['videos'], 'layers', 'Toutes les petites vidéos, à cocher au tournage', 'tpl-dossier'],
       ['Dossier de production complet', ALL, 'clipboard', 'Couverture, présentation, moodboard, équipe, planning, lieux, découpage…', 'tpl-dossier'],
       ['Feuille de service', ['feuilleService'], 'clap', 'Une journée de tournage', 'tpl-service'],
       ['Dossier de repérages', ['reperages'], 'pin', 'Une fiche par lieu, avec photos', 'tpl-dossier'],
@@ -420,6 +426,7 @@ ${bgCSS(p)}${opts.screenCSS || ''}</style></head><body>${content}</body></html>`
     for (const g of DOCS) {
       const grid = h('div', { class: 'docs-grid' });
       for (const [title, secs, ic, desc, tpl] of g.items) {
+        if (secs[0] === 'videos' && !(p.videos || []).length) continue;
         const opts = () => (secs[0] === 'feuilleService' ? { date: dateSel.value } : {});
         grid.append(h('div', { class: 'doc-tile', role: 'button', tabindex: 0, onclick: () => open(title, secs, opts()), onkeydown: (ev) => { if (ev.key === 'Enter') open(title, secs, opts()); } },
           h('span', { class: 'tile', style: { '--tc': colorVar(g.color) }, html: icon(ic) }),

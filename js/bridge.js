@@ -58,7 +58,7 @@ const Bridge = (() => {
   const wait = (el, ev) => new Promise((res, rej) => { el.addEventListener(ev, res, { once: true }); el.addEventListener('error', () => rej(new Error('Vidéo illisible dans ce navigateur')), { once: true }); });
   async function loadVideo(path) {
     const u = Bridge.urlFor(path); if (!u) throw new Error('Vidéo introuvable sur cet appareil');
-    const v = document.createElement('video'); v.preload = 'auto'; v.playsInline = true; v.src = u;
+    const v = document.createElement('video'); v.preload = 'auto'; v.muted = true; v.playsInline = true; v.src = u; v.load();
     if (v.readyState < 1) await wait(v, 'loadedmetadata');
     return v;
   }
@@ -156,9 +156,6 @@ const Bridge = (() => {
     async keychainHas() { return false; },
     async keychainSet() { throw new Error('Le Trousseau n’est accessible que depuis l’app macOS.'); },
     async keychainDelete() { return true; },
-    async calendars() { return []; },
-    async calendarUpsert({ event }) { download(slugify(event.title) + '.ics', ICS.build([event]), 'text/calendar'); return { uid: null, ics: true }; },
-    async calendarDelete() { return true; },
     async openICS({ ics, filename }) { download(filename || 'evenement.ics', ics, 'text/calendar'); return true; },
     async notify({ title, body }) {
       if ('Notification' in window) {
@@ -205,6 +202,7 @@ const Bridge = (() => {
     },
     async smtpSend(m) { return web.mailSend(m); },
     async mailInbox() { throw new Error('La boîte de réception se lit dans l’app Mac (app Mail).'); },
+    async mailAccounts() { return []; },
     async mailRead() { throw new Error('Disponible dans l’app Mac.'); },
     async mailOpen() { throw new Error('Disponible dans l’app Mac.'); },
     async videoDownload() { throw new Error('Le téléchargement de vidéos se fait dans l’app Mac.'); },

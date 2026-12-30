@@ -5,6 +5,7 @@ function toast(title, body = '', kind = '', act = null) {
   const el = h('div', { class: 'toast ' + kind, role: 'status' }, h('div', null, h('b', null, title), body ? h('span', null, body) : null), act ? h('button', { class: 'btn sm', onclick: () => { el.remove(); act.run(); } }, act.label) : null);
   $('#toasts').append(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 320); }, kind === 'err' || act ? 6500 : 3800);
+  return el;
 }
 
 async function notifyUser(title, body) {
@@ -95,10 +96,17 @@ function popMenu(anchor, items) {
   }
   document.body.append(m);
   const r = anchor.getBoundingClientRect();
-  const mw = m.offsetWidth, mh = m.offsetHeight;
+  const mw = m.offsetWidth, mh = m.offsetHeight; // sur téléphone, la feuille de style le pose en bas de l'écran
   m.style.left = Math.min(r.left, innerWidth - mw - 10) + 'px';
   m.style.top = (r.bottom + mh + 8 > innerHeight ? r.top - mh - 6 : r.bottom + 6) + 'px';
-  setTimeout(() => document.addEventListener('mousedown', function off(e) { if (!m.contains(e.target)) { m.remove(); document.removeEventListener('mousedown', off); } }), 0);
+  // pointerdown, pas mousedown : iOS n'envoie pas d'événement souris quand on touche une zone vide
+  setTimeout(() => document.addEventListener('pointerdown', function off(e) {
+    if (m.contains(e.target)) return;
+    document.removeEventListener('pointerdown', off, true); if (!m.isConnected) return; m.remove();
+    if (e.pointerType === 'mouse') return;
+    const eat = (x) => { x.preventDefault(); x.stopPropagation(); }; // le doigt qui ferme le menu n'ouvre rien d'autre
+    document.addEventListener('click', eat, { capture: true, once: true }); setTimeout(() => document.removeEventListener('click', eat, true), 400);
+  }, true), 0);
 }
 
 /* ---- Tableau éditable ---- */

@@ -13,6 +13,8 @@ Views.home = {
     const block = (el) => { el.style.setProperty('--i', i++); el.classList.add('rise'); return el; };
 
     page.append(block(Views.home.hero(nextShoot, active, now, timers, upcoming)));
+    if (!Bridge.native && DB.sync && !DB.sync.last) page.append(h('section', { class: 'first' }, h('h2', null, 'Récupère tout ce qu’il y a sur ton Mac'), h('p', null, 'Pour l’instant, ce sont des exemples. Sur le Mac, touche Synchroniser, puis « Envoyer à l’iPhone ».'), h('button', { class: 'btn dark', html: icon('download') + 'Recevoir du Mac', onclick: () => Sync.sheet() })));
+    page.append(block(Todo.section()));
     page.append(block(Views.home.rail(active)));
     page.append(block(Views.home.week(now)));
     view.append(page);
@@ -65,7 +67,8 @@ Views.home = {
         h('p', { class: 'hx-sub' }, [fmt.dateLong(ev.start) + (ev.allDay ? '' : ' · ' + fmt.time(ev.start)), ev.location, p && p.title].filter(Boolean).join(' · ')),
         h('div', { class: 'hx-actions' },
           p ? h('button', { class: 'btn dark', html: icon('clap') + 'Ouvrir le projet', onclick: () => App.go('#/projet/' + p.id) }) : null,
-          p ? h('button', { class: 'btn', html: icon('printer') + 'Feuille de service', onclick: () => Dossier.preview(p, ['feuilleService'], 'Feuille de service', { date: isoDate(ev.start) }) }) : null,
+          p ? h('button', { class: 'btn', html: icon('list') + 'Jour de tournage', onclick: () => App.go('#/tournage/' + p.id) }) : null,
+          h('button', { class: 'btn', html: icon('send') + 'Fiche récap', onclick: () => Recap.open(Recap.ofEvent(ev)) }),
           h('button', { class: 'btn', html: icon('edit') + 'Modifier la date', onclick: () => Views.calendar.edit(DB.events.find((x) => x.id === ev.id)) }))),
       meters);
   },
@@ -112,11 +115,11 @@ Views.home = {
     for (let k = 0; k < 7; k++) {
       const d = new Date(now); d.setDate(d.getDate() + k);
       const key = isoDate(d);
-      const list = evs.filter((e) => isoDate(e.start) <= key && isoDate(e.end || e.start) >= key);
+      const list = evs.filter((e) => isoDate(e.start) <= key && evLast(e) >= key);
       const col = h('div', { class: 'wk-day' + (k === 0 ? ' today' : '') + ([0, 6].includes(d.getDay()) ? ' we' : '') },
         h('div', { class: 'wk-head' }, h('span', null, k === 0 ? 'Aujourd’hui' : k === 1 ? 'Demain' : DAYS[d.getDay()]), h('b', null, String(d.getDate()))));
       for (const e of list) {
-        col.append(h('button', { class: 'wk-ev', style: { '--ec': colorVar(EVENT_COLORS[e.type] || 'sand') }, title: e.title, onclick: () => Views.calendar.open(e), html: `<small>${e.allDay ? esc(e.type) : fmt.time(e.start) + ' · ' + esc(e.type)}</small><b>${esc(e.title)}</b>${e._project ? `<span>${esc(e._project.title)}</span>` : ''}` }));
+        col.append(h('button', { class: 'wk-ev', style: { '--ec': e._color || colorVar(EVENT_COLORS[e.type] || 'sand') }, title: e.title, onclick: () => Views.calendar.open(e), html: `<small>${e.allDay ? esc(e.type) : fmt.time(e.start) + ' · ' + esc(e.type)}</small><b>${esc(e.title)}</b>${e._project ? `<span>${esc(e._project.title)}</span>` : ''}` }));
       }
       col.append(h('button', { class: 'wk-add', title: 'Ajouter un événement ce jour-là', html: icon('plus'), onclick: () => { const s = new Date(d); s.setHours(10, 0, 0, 0); Views.calendar.edit({ start: isoLocal(s) }); } }));
       grid.append(col);

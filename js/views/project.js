@@ -368,9 +368,9 @@ const statusColor = (s) => ({ 'Obtenue': 'var(--ok)', 'Validé': 'var(--ok)', 'T
 
 const IG_PENDING = new Set();
 /* Le projet se range en deux ateliers : Écriture et Production */
-// Les 6 ateliers en avant (⌃1 à ⌃6), puis le dossier Production (⌃7)
+// Les ateliers en avant (⌃1 à ⌃7), puis le dossier Production (⌃8)
 const PROJECT_MAIN = [['decoupage', 'Découpage', 'list', 'violet'], ['plans', 'Plan au sol', 'plan', 'blue'], ['moodboard', 'Moodboard', 'image', 'pink'],
-  ['lieux', 'Lieux', 'pin', 'green'], ['ecriture', 'Écriture', 'edit', 'orange'], ['son', 'Musique & son', 'music', 'yellow']];
+  ['lieux', 'Lieux', 'pin', 'green'], ['ecriture', 'Écriture', 'edit', 'orange'], ['son', 'Musique & son', 'music', 'yellow'], ['connaissances', 'Connaissances', 'bulb', 'lime']];
 const PROJECT_GROUPS = [
   { key: 'atelier', label: 'Atelier', icon: 'clap', color: 'violet', hint: 'Découpage, plan au sol, moodboard, lieux, écriture, son',
     tabs: PROJECT_MAIN.map(([k, l, ic]) => [k, l === 'Lieux' ? 'Lieux & repérages' : l === 'Découpage' ? 'Découpage technique' : l, ic]) },
@@ -378,7 +378,7 @@ const PROJECT_GROUPS = [
     tabs: [['feuille', 'Feuille de service', 'clipboard'], ['materiel', 'Matériel', 'box'], ['production', 'Autorisations & équipe', 'shield'], ['figurants', 'Figurants', 'users'], ['planning', 'Planning', 'calendar'], ['notes', 'Notes', 'note']] }
 ];
 const PROJECT_TABS = [['apercu', 'Vue d’ensemble', 'home'], ...PROJECT_GROUPS.flatMap((g) => g.tabs), ['documents', 'Documents PDF', 'file']];
-const projectCounts = (p) => ({ decoupage: p.shots.length, plans: p.floorplans.length, lieux: p.locations.length, figurants: p.extras.length, moodboard: p.inspirations.length, son: p.sounds.length, planning: DB.events.filter((e) => e.projectId === p.id).length, production: p.team.length + p.permits.length, ecriture: (p.script || []).length ? 1 : 0, feuille: (p.callsheets || []).length, materiel: p.equipment.length });
+const projectCounts = (p) => ({ connaissances: Savoir.count(p), decoupage: p.shots.length, plans: p.floorplans.length, lieux: p.locations.length, figurants: p.extras.length, moodboard: p.inspirations.length, son: p.sounds.length, planning: DB.events.filter((e) => e.projectId === p.id).length, production: p.team.length + p.permits.length, ecriture: (p.script || []).length ? 1 : 0, feuille: (p.callsheets || []).length, materiel: p.equipment.length });
 const coverURL = (p) => (p.cover ? Bridge.urlFor(p.cover) : '');
 
 /* Toutes les images d'un projet (moodboard, repérages, découpage) */
@@ -446,24 +446,25 @@ function shotThumb(p, s, onChange, big) {
 
 Views.project = {
   _last: {},
-  render(view, [id, tab = 'apercu']) {
-    const p = project(id);
+  render(view, [id, tab]) {
+    const p = project(id); tab = tab || (Capsules.is(p) ? 'videos' : 'apercu');
     if (!p) { view.append(h('div', { class: 'page' }, h('h1', { class: 'page-title' }, 'Projet introuvable'), h('a', { href: '#/projets' }, 'Retour aux projets'))); return; }
-    const page = h('div', { class: 'page' + (Versioning.space === 'projet' ? ' ro-page' : '') });
-    document.body.classList.toggle('ro-mode', Versioning.space === 'projet');
-    if (Versioning.space === 'projet') Versioning.snap = { id: p.id, json: JSON.stringify(p) };
-    page.append(Versioning.bar(p), Views.project.hero(p));
+    const page = h('div', { class: 'page' + (Versioning.ro() ? ' ro-page' : '') });
+    document.body.classList.toggle('ro-mode', Versioning.ro());
+    if (Versioning.ro()) Versioning.snap = { id: p.id, json: JSON.stringify(p) };
+    page.append(Capsules.free(p) ? '' : Versioning.bar(p), Views.project.hero(p));
     const prod = PROJECT_GROUPS[1], group = prod.tabs.some((t) => t[0] === tab) ? prod : null;
     if (group) Views.project._last[p.id + group.key] = tab;
     const go = (k) => () => App.go(`#/projet/${p.id}/${k}`);
     const counts = projectCounts(p);
     const nav = h('div', { class: 'pnav', role: 'tablist' },
       h('button', { class: 'pnav-home' + (tab === 'apercu' ? ' on' : ''), title: 'Vue d’ensemble', onclick: go('apercu'), html: icon('home') }),
-      ...PROJECT_MAIN.map(([k, l, ic, c], i) => h('button', { class: 'pnav-tab' + (tab === k ? ' on' : ''), role: 'tab', style: { '--gc': colorVar(c) }, title: `${l} (⌃${i + 1})`, onclick: go(k),
+      Capsules.is(p) ? h('button', { class: 'pnav-tab' + (tab === 'videos' ? ' on' : ''), role: 'tab', style: { '--gc': colorVar('orange') }, onclick: go('videos'), html: `<span class="pnav-ic">${icon('video')}</span><b>Vidéos</b>${(p.videos || []).length ? `<em>${p.videos.length}</em>` : ''}` }) : null,
+      ...PROJECT_MAIN.filter(([k]) => !Capsules.free(p) || counts[k] || tab === k || !['decoupage', 'ecriture'].includes(k)).map(([k, l, ic, c], i) => h('button', { class: 'pnav-tab' + (tab === k ? ' on' : ''), role: 'tab', style: { '--gc': colorVar(c) }, title: `${l} (⌃${i + 1})`, onclick: go(k),
         html: `<span class="pnav-ic">${icon(ic)}</span><b>${l}</b>${counts[k] ? `<em>${counts[k]}</em>` : ''}` })),
-      h('button', { class: 'pnav-tab prod' + (group ? ' on' : ''), style: { '--gc': colorVar(prod.color) }, title: 'Production : feuille de service, autorisations, équipe, figurants, planning (⌃7)', onclick: go(Views.project._last[p.id + prod.key] || prod.tabs[0][0]),
+      h('button', { class: 'pnav-tab prod' + (group ? ' on' : ''), style: { '--gc': colorVar(prod.color) }, title: 'Production : feuille de service, autorisations, équipe, figurants, planning (⌃8)', onclick: go(Views.project._last[p.id + prod.key] || prod.tabs[0][0]),
         html: `<span class="pnav-ic">${icon('folder')}</span><b>Production</b>` }),
-      h('span', { class: 'spacer' }),
+      h('span', { class: 'spacer' }), Savoir.button(p, tab),
       h('button', { class: 'btn primary pdf-btn' + (tab === 'documents' ? ' on' : ''), html: icon('file') + 'Document PDF', onclick: () => Dossier.chooser(p) }));
     page.append(nav);
     if (group) {
@@ -477,17 +478,17 @@ Views.project = {
       Views.project._keys = true;
       document.addEventListener('keydown', (e) => {
         if (!e.ctrlKey || e.metaKey || e.altKey) return;
-        const m = /^#\/projet\/([^/?]+)/.exec(location.hash), d = /^Digit([1-7])$/.exec(e.code || '');
+        const m = /^#\/projet\/([^/?]+)/.exec(location.hash), d = /^Digit([1-8])$/.exec(e.code || '');
         if (!m || !d) return;
         e.preventDefault();
         const i = Number(d[1]) - 1, pid = m[1], pg = PROJECT_GROUPS[1];
-        App.go(`#/projet/${pid}/${i < 6 ? PROJECT_MAIN[i][0] : Views.project._last[pid + pg.key] || pg.tabs[0][0]}`);
+        App.go(`#/projet/${pid}/${i < PROJECT_MAIN.length ? PROJECT_MAIN[i][0] : Views.project._last[pid + pg.key] || pg.tabs[0][0]}`);
       });
     }
     view.append(page);
     const fn = Views.project.tabs[tab] || Views.project.tabs.apercu;
     const done = fn(body, p);
-    if (Versioning.space !== 'projet') return () => { document.body.classList.remove('ro-mode'); if (typeof done === 'function') done(); };
+    if (!Versioning.ro()) return () => { document.body.classList.remove('ro-mode'); if (typeof done === 'function') done(); };
     const un = Versioning.watch(body), un2 = Versioning.watch(page.querySelector('.proj-hero'));
     return () => { un(); un2(); document.body.classList.remove('ro-mode'); if (typeof done === 'function') done(); };
   },
@@ -519,13 +520,17 @@ Views.project = {
     const tools = h('div', { class: 'row', style: { justifyContent: 'flex-end', gridColumn: '2', marginTop: '-4px' } },
       h('button', { class: 'btn sm cover-btn', html: icon('image') + (p.cover ? 'Couverture' : 'Ajouter une photo de couverture'), onclick: (e) => Views.project.coverMenu(p, e.currentTarget) }),
       h('button', { class: 'btn sm sc-open', html: icon('eye') + 'Vitrine', title: 'Le projet présenté en plein écran, mis en page', onclick: () => projectShowcase(p) }),
-      p.shots.length ? h('button', { class: 'btn primary shoot-cta-hero', html: icon('clap') + 'Mode tournage', title: 'Plein écran pour le plateau : plans, plan au sol, prises et rushs', onclick: () => Versioning.shoot(p, '') }) : null,
+      p.shots.length ? h('button', { class: 'btn primary shoot-cta-hero', html: icon('camera') + 'Prises et rushs', title: 'Plein écran pour le plateau : plans, plan au sol, prises et rushs', onclick: () => Versioning.shoot(p, '') }) : null,
+      h('button', { class: 'btn sm', html: icon('clap') + 'Jour de tournage', title: 'Horaires, plans à cocher et sac à préparer', onclick: () => App.go('#/tournage/' + p.id) }),
+      h('button', { class: 'btn sm', html: icon('clock') + 'Fiche récap', title: 'Arrivée, départ, adresse : à envoyer à l’équipe', onclick: () => Recap.ofProject(p) }),
       h('button', { class: 'btn sm dark', html: icon('send') + 'Envoyer le dossier', onclick: () => Dossier.sendMail(p, Dossier.ALL, 'Dossier de production', 'tpl-dossier') }),
-      h('button', { class: 'btn sm', html: icon('more'), title: 'Plus d’actions', onclick: (e) => popMenu(e.currentTarget, [
+      h('button', { class: 'btn sm ro-free', html: icon('more'), title: 'Plus d’actions', onclick: (e) => popMenu(e.currentTarget, [
+        { label: 'Renommer', icon: 'edit', run: () => Views.projects.rename(p) },
+        { label: 'Ranger dans un dossier…', icon: 'folder', run: () => setTimeout(() => Views.projects.moveMenu(p, document.querySelector('.proj-hero .ro-free') || document.body), 30) },
         { label: 'Dupliquer le projet', icon: 'copy', run: () => { const c = clone(p); c.id = uid('p'); c.title = p.title + ' (copie)'; c.createdAt = c.updatedAt = new Date().toISOString(); DB.projects.unshift(c); save(c); App.go('#/projet/' + c.id); } },
         { label: 'Exporter le projet (JSON)', icon: 'download', run: () => Bridge.call('saveText', { filename: slugify(p.title) + '.plateau.json', text: JSON.stringify(p, null, 2), folder: slugify(p.title) }).then((r) => r && r.path && toast('Projet exporté', r.path)) },
         '-',
-        { label: 'Supprimer le projet', icon: 'trash', danger: true, run: async () => { if (await confirmBox(`Supprimer « ${p.title} » ?`, 'Le projet, son découpage, ses plans au sol et ses listes seront effacés. Ses événements d’agenda aussi.')) { DB.projects.splice(DB.projects.indexOf(p), 1); DB.events = DB.events.filter((e) => e.projectId !== p.id); save(); App.go('#/projets'); } } }
+        { label: 'Supprimer le projet', icon: 'trash', danger: true, run: () => Views.projects.remove([p]) }
       ]) }));
     hero.append(left, right, h('div'), tools);
     tools.style.gridColumn = '1 / -1';
@@ -533,6 +538,8 @@ Views.project = {
   },
 
   tabs: {
+    connaissances: (body, p) => Savoir.tab(body, p),
+    videos: (body, p) => Capsules.tab(body, p),
     /* ---------- Vue d'ensemble ---------- */
     apercu(body, p) {
       const ch = () => save(p);

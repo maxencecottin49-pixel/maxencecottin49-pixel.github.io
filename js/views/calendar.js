@@ -5,7 +5,7 @@ const REMINDER_OPTS = [[0, 'À l’heure'], [15, '15 min avant'], [60, '1 h avan
 
 Views.calendar = {
   month: null,
-  open(e) { if (e && e.virtual) { App.go('#/projet/' + e.projectId); return; } Views.calendar.edit(DB.events.find((x) => x.id === e.id)); },
+  open(e) { if (e && e.mac) { Cal.show(e); return; } if (e && e.virtual) { App.go('#/projet/' + e.projectId); return; } Views.calendar.edit(DB.events.find((x) => x.id === e.id)); },
   switcher(cur) {
     const seg = h('div', { class: 'seg big' });
     for (const [k, l, ic] of [['', 'Agenda de production', 'clap']]) seg.append(h('button', { class: cur === k ? 'on' : '', html: icon(ic) + l, onclick: () => App.go('#/agenda' + (k ? '?vue=' + k : '')) }));
@@ -17,16 +17,18 @@ Views.calendar = {
     const month = Views.calendar.month;
     const selKey = isoDate(sel);
     const page = h('div', { class: 'page' });
-    const go = (delta) => { Views.calendar.month = new Date(month.getFullYear(), month.getMonth() + delta, 1); App.rerender(); };
+    /* Le mois suit le jour choisi : on se place sur le 1er du mois voulu, ou sur aujourd'hui si c'est le mois en cours */
+    const go = (delta) => { const d = new Date(month.getFullYear(), month.getMonth() + delta, 1), n = new Date(); App.go('#/agenda?d=' + isoDate(d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() ? n : d)); };
     page.append(h('div', { class: 'page-head' },
       h('div', null, h('h1', { class: 'page-title' }, `${MONTHS[month.getMonth()][0].toUpperCase() + MONTHS[month.getMonth()].slice(1)} ${month.getFullYear()}`),
-        h('p', { class: 'page-sub' }, 'Tournages, deadlines, livraisons, rendez-vous.' + (DB.settings.calendarName ? ` Synchronisé avec « ${DB.settings.calendarName} ».` : ''))),
+        h('p', { class: 'page-sub' }, !Bridge.native ? 'Tes dates et celles de ton calendrier, à la dernière synchro.' : Cal.on() && Cal.st.access === 3 ? 'Relié au calendrier de ton Mac, dans les deux sens.' : 'Tournages, deadlines, livraisons, rendez-vous.')),
       h('div', { class: 'actions' },
-        h('div', { class: 'seg' }, h('button', { title: 'Mois précédent', onclick: () => go(-1), html: icon('left') }), h('button', { onclick: () => { Views.calendar.month = null; App.go('#/agenda'); App.rerender(); } }, 'Aujourd’hui'), h('button', { title: 'Mois suivant', onclick: () => go(1), html: icon('right') })),
-        h('button', { class: 'btn', html: icon('download') + 'Exporter .ics', onclick: () => Views.calendar.exportICS() }),
+        h('div', { class: 'seg' }, h('button', { title: 'Mois précédent', 'aria-label': 'Mois précédent', onclick: () => go(-1), html: icon('left') }), h('button', { onclick: () => { Views.calendar.month = null; App.go('#/agenda'); App.rerender(); } }, 'Aujourd’hui'), h('button', { title: 'Mois suivant', 'aria-label': 'Mois suivant', onclick: () => go(1), html: icon('right') })),
+        Cal.on() ? h('button', { class: 'btn icon', title: 'Mettre à jour avec Calendrier', 'aria-label': 'Mettre à jour avec Calendrier', html: icon('sync'), onclick: () => Cal.sync(true) }) : h('button', { class: 'btn', html: icon('download') + 'Exporter .ics', onclick: () => Views.calendar.exportICS() }),
         h('button', { class: 'btn', html: icon('clock') + 'Deadline', onclick: () => Views.calendar.edit({ type: 'Deadline', allDay: true, start: selKey }) }),
         h('button', { class: 'btn primary', html: icon('plus') + 'Événement', onclick: () => Views.calendar.edit({ start: selKey + 'T09:00' }) }))));
 
+    page.append(...Cal.band());
     /* Grille du mois (lundi en premier) */
     const evs = allEvents();
     const first = new Date(month); const offset = (first.getDay() + 6) % 7; first.setDate(1 - offset);
@@ -36,18 +38,18 @@ Views.calendar = {
       const d = new Date(first); d.setDate(first.getDate() + i);
       if (i === 35 && d.getMonth() !== month.getMonth()) break;
       const key = isoDate(d);
-      const dayEvs = evs.filter((e) => key >= isoDate(e.start) && key <= isoDate(e.end || e.start));
+      const dayEvs = evs.filter((e) => key >= isoDate(e.start) && key <= evLast(e));
       const cell = h('div', { class: 'day' + (d.getMonth() !== month.getMonth() ? ' out' : '') + (key === today ? ' today' : '') + (key === selKey ? ' sel' : ''), onclick: () => App.go('#/agenda?d=' + key), ondblclick: () => Views.calendar.edit({ start: key + 'T09:00' }) }, h('span', { class: 'n' }, String(d.getDate())));
-      for (const e of dayEvs.slice(0, 3)) cell.append(h('div', { class: 'pill', title: e.title, style: { background: colorVar(e._project ? e._project.color : EVENT_COLORS[e.type] || 'sand') }, onclick: (ev) => { ev.stopPropagation(); Views.calendar.open(e); } }, (e.allDay ? '' : fmt.time(e.start) + ' ') + e.title));
+      for (const e of dayEvs.slice(0, 3)) cell.append(h('div', { class: 'pill' + (e.mac ? ' mac' : ''), title: e.title, style: { [e.mac ? '--ec' : 'background']: evColor(e) }, onclick: (ev) => { ev.stopPropagation(); Views.calendar.open(e); } }, (e.allDay ? '' : fmt.time(e.start) + ' ') + e.title));
       if (dayEvs.length > 3) cell.append(h('div', { class: 'more' }, `+ ${dayEvs.length - 3}`));
       cal.append(cell);
     }
 
     /* Journée sélectionnée + à venir */
     const side = h('aside', { class: 'stack', style: { gap: '16px' } });
-    const dayEvs = evs.filter((e) => selKey >= isoDate(e.start) && selKey <= isoDate(e.end || e.start));
+    const dayEvs = evs.filter((e) => selKey >= isoDate(e.start) && selKey <= evLast(e));
     const dayPanel = h('div', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h3', { class: 'sub' }, fmt.dateLong(sel)), h('div', { class: 'actions' }, h('button', { class: 'btn icon sm ghost', title: 'Ajouter', html: icon('plus'), onclick: () => Views.calendar.edit({ start: selKey + 'T09:00' }) }))));
-    if (!dayEvs.length) dayPanel.append(h('p', { class: 'muted', style: { margin: 0, fontSize: '13px' } }, 'Rien ce jour-là. Double-clique sur une case pour ajouter.'));
+    if (!dayEvs.length) dayPanel.append(h('p', { class: 'muted', style: { margin: 0, fontSize: '13px' } }, Bridge.native ? 'Rien ce jour-là. Double-clique sur une case pour ajouter.' : 'Rien ce jour-là. Touche + pour ajouter.'));
     for (const e of dayEvs) dayPanel.append(Views.calendar.evRow(e));
     side.append(dayPanel);
     const up = upcomingEvents(30).filter((e) => isoDate(e.start) > selKey).slice(0, 8);
@@ -62,7 +64,7 @@ Views.calendar = {
 
   evRow(e, withDate) {
     const synced = !!e.calUid;
-    return h('div', { class: 'ev', onclick: () => Views.calendar.open(e), html: `<span class="bar" style="background:${colorVar(e._project ? e._project.color : EVENT_COLORS[e.type] || 'sand')}"></span><span class="t">${withDate ? esc(fmt.dayMonth(e.start)) : e.allDay ? 'Journée' : fmt.time(e.start)}</span><span class="grow" style="flex:1;min-width:0"><b>${esc(e.title)}</b><br><span class="muted" style="font-size:12px">${esc([e.type, e._project && e._project.title, e.location].filter(Boolean).join(' · '))}</span></span>${synced ? `<span title="Dans Calendrier" class="muted">${icon('sync')}</span>` : ''}` });
+    return h('div', { class: 'ev', onclick: () => Views.calendar.open(e), html: `<span class="bar" style="background:${esc(evColor(e))}"></span><span class="t">${withDate ? esc(fmt.dayMonth(e.start)) : e.allDay ? 'Journée' : fmt.time(e.start)}</span><span class="grow" style="flex:1;min-width:0"><b>${esc(e.title)}</b><br><span class="muted" style="font-size:12px">${esc([e.type, e._project && e._project.title, e.location].filter(Boolean).join(' · '))}</span></span>${synced ? `<span title="Dans Calendrier" class="muted">${icon('sync')}</span>` : ''}` });
   },
 
   edit(e) {
@@ -93,40 +95,23 @@ Views.calendar = {
       if (!d.title.trim()) { toast('Il manque un titre', '', 'err'); return null; }
       if (toDate(d.end) < toDate(d.start)) d.end = d.start;
       let ev = isNew ? null : e;
-      if (ev) Object.assign(ev, d); else { ev = d; DB.events.push(ev); }
+      if (ev) { const was = clone(ev); Object.assign(ev, d); if (ev.type === 'Tournage' && was.projectId === ev.projectId) Recap.follow(ev, was); } else { ev = d; DB.events.push(ev); }
       save(); return ev;
     };
     const foot = [];
     if (!isNew) foot.push(h('button', { class: 'btn ghost danger', style: { marginRight: 'auto' }, onclick: async () => {
       if (!(await confirmBox('Supprimer cet événement ?', d.title + (e.calUid ? ' — il sera aussi retiré de Calendrier.' : '')))) return;
-      if (e.calUid) Bridge.call('calendarDelete', { uid: e.calUid, calendar: DB.settings.calendarName }).catch(() => {});
+      Cal.del(e);
       DB.events.splice(DB.events.indexOf(e), 1); save(); m.close(); App.rerender();
     } }, 'Supprimer'));
-    foot.push(
-      h('button', { class: 'btn', html: icon('sync') + (e && e.calUid ? 'Mettre à jour dans Calendrier' : 'Ajouter à Calendrier'), onclick: async () => { const ev = commit(); if (!ev) return; m.close(); await Views.calendar.sync(ev); App.rerender(); } }),
-      h('button', { class: 'btn primary', onclick: () => { const ev = commit(); if (!ev) return; m.close(); if (ev.calUid) Views.calendar.sync(ev, true); App.rerender(); toast(isNew ? 'Événement ajouté' : 'Événement modifié', ev.title); } }, 'Enregistrer'));
+    foot.push(...[
+      Cal.on() ? null : h('button', { class: 'btn', html: icon('download') + 'Ajouter au calendrier', onclick: () => { const ev = commit(); if (!ev) return; m.close(); Bridge.call('openICS', { ics: ICS.build([ev]), filename: slugify(ev.title) + '.ics' }); App.rerender(); } }),
+      h('button', { class: 'btn primary', onclick: () => { const ev = commit(); if (!ev) return; m.close(); Cal.soon(); App.rerender(); toast(isNew ? 'Événement ajouté' : 'Événement modifié', ev.title + (Cal.on() ? ', aussi dans ton calendrier' : '')); if (isNew && ev.type === 'Tournage') Recap.open(Recap.ofEvent(ev)); } }, 'Enregistrer')].filter(Boolean));
+    if (!isNew && e.type === 'Tournage') foot.splice(1, 0, h('button', { class: 'btn', html: icon('send') + 'Fiche récap', onclick: () => { const ev = commit(); if (!ev) return; m.close(); Cal.soon(); Recap.open(Recap.ofEvent(ev)); } }));
     const m = modal({ title: isNew ? 'Nouvel événement' : 'Événement', body: grid, foot, size: 'lg', tile: `<span class="tile round" style="--tc:var(--c-blue)">${icon('calendar')}</span>` });
   },
 
-  /* Envoie un événement vers Calendrier (app) ou télécharge un .ics (navigateur) */
-  async sync(ev, quiet) {
-    try {
-      const p = ev.projectId && project(ev.projectId);
-      const payload = Object.assign({}, ev, { title: ev.title + (p && !ev.title.includes(p.title) ? ` — ${p.title}` : '') });
-      const r = await Bridge.call('calendarUpsert', { event: payload, calendar: DB.settings.calendarName || '' });
-      if (r && r.uid) { ev.calUid = r.uid; save(); }
-      if (!quiet) toast(r && r.ics ? 'Fichier .ics téléchargé' : 'Ajouté à Calendrier', ev.title);
-      return true;
-    } catch (err) { if (!quiet) toast('Synchronisation impossible', err.message, 'err'); return false; }
-  },
-
-  async syncMany(evs) {
-    if (!evs.length) return;
-    if (!Bridge.native) { Bridge.call('openICS', { ics: ICS.build(evs), filename: 'plateau.ics' }); toast('Fichier .ics téléchargé', 'Ouvre-le pour l’importer dans ton calendrier.'); return; }
-    let ok = 0; for (const e of evs) if (await Views.calendar.sync(DB.events.find((x) => x.id === e.id) || e, true)) ok++;
-    toast(`${ok} événement${ok > 1 ? 's' : ''} dans Calendrier`, DB.settings.calendarName || 'calendrier par défaut');
-    App.rerender();
-  },
+  async syncMany(evs) { if (!evs.length) return; if (Cal.on()) { await Cal.sync(true); return; } Bridge.call('openICS', { ics: ICS.build(evs), filename: 'plateau.ics' }); },
 
   exportICS() {
     Bridge.call('openICS', { ics: ICS.build(DB.events), filename: 'plateau-agenda.ics' });
@@ -277,7 +262,7 @@ Views.presence = {
       const d = new Date(first); d.setDate(first.getDate() + i);
       if (i === 35 && d.getMonth() !== month.getMonth()) break;
       const key = isoDate(d);
-      const sh = shoots.find((e) => key >= isoDate(e.start) && key <= isoDate(e.end || e.start));
+      const sh = shoots.find((e) => key >= isoDate(e.start) && key <= evLast(e));
       const here = P.people.map((x) => [x, V(x.id + '|' + key)]).filter(([, v]) => v);
       const pend = P.people.some((x) => (x.id + '|' + key) in D);
       const onSite = here.filter(([, v]) => v === 'Présent' || v === 'Tournage').length;
@@ -341,7 +326,7 @@ Views.presence = {
     const grid = h('div', { class: 'pr-grid', style: { '--n': N } });
     grid.append(h('div', { class: 'pr-corner' }));
     for (const d of days) {
-      const k = isoDate(d), sh = shoots.find((e) => k >= isoDate(e.start) && k <= isoDate(e.end || e.start));
+      const k = isoDate(d), sh = shoots.find((e) => k >= isoDate(e.start) && k <= evLast(e));
       grid.append(h('div', { class: 'pr-day' + (k === today ? ' today' : '') + ([0, 6].includes(d.getDay()) ? ' we' : ''), title: sh ? 'Tournage : ' + sh.title : '' }, h('small', null, DAYS_S[d.getDay()]), h('b', null, String(d.getDate())), sh ? h('i', { class: 'pr-shoot' }) : null));
     }
     for (const person of P.people) {

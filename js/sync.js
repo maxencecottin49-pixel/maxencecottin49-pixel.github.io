@@ -6,7 +6,7 @@
 
 const Sync = (() => {
   // propre à chaque appareil : jamais envoyé
-  const SKIP = new Set(['version', 'createdAt', 'settings', 'notified', 'presence', 'kbVersion', 'tplVersion', 'casesV', 'sync']);
+  const SKIP = new Set(['version', 'createdAt', 'settings', 'notified', 'presence', 'kbVersion', 'tplVersion', 'casesV', 'sync', 'calMine']);
   const MAGIC = 'PLATEAU1', HEAD = 20, EXT = '.plateau';
   let ready = false;
 
@@ -55,7 +55,7 @@ const Sync = (() => {
     for (const id of Object.keys(S.rows)) if (!rows.has(id)) { S.gone[id] = Math.max(now, S.rows[id][1] + 1); delete S.rows[id]; }
   }
   // 3e valeur : 1 si l'autre appareil a déjà cette version
-  const waiting = () => { const S = DB && DB.sync; if (!S) return 0; let n = 0; for (const id in S.rows) if (S.rows[id][1] > 0 && !S.rows[id][2]) n++; for (const id in S.gone) if (S.gone[id] > Math.max(S.sent || 0, S.last || 0)) n++; return n; };
+  const waiting = () => { const S = DB && DB.sync; if (!S) return 0; let n = 0; for (const id in S.rows) if (S.rows[id][1] > 0 && !S.rows[id][2] && id !== 'k|macCal') n++; for (const id in S.gone) if (S.gone[id] > Math.max(S.sent || 0, S.last || 0)) n++; return n; };
 
   /* ---- Préparer le paquet ---- */
   function build() {
@@ -127,8 +127,9 @@ const Sync = (() => {
 
   /* ---- Même chose dans l'app Mac ---- */
   async function packMac(where) {
-    const pk = build(), pics = [...strings(pk.rows, /^\/.+\.(jpe?g|png|webp|heic|gif|tiff?)$/i)];
-    return Bridge.call('syncWrite', { json: JSON.stringify(pk), pics, where });
+    const pk = build(), pics = [...strings(pk.rows, /^\/.+\.(jpe?g|png|webp|heic|gif|tiff?)$/i)], vids = new Set();
+    for (const id in pk.rows) if (id.startsWith('i|')) strings(pk.rows[id], /^\/.+\.(mp4|mov|m4v)$/i, vids); // Inspiration et Connaissances : la vidéo entière, pas les rushes des projets
+    return Bridge.call('syncWrite', { json: JSON.stringify(pk), pics, vids: [...vids], where });
   }
   async function readMac(path) {
     const pk = check(JSON.parse((await Bridge.call('syncRead', { path })).json)), S = DB.sync;
@@ -161,7 +162,7 @@ const Sync = (() => {
   async function links() { if (Bridge.native || !DB.sync) return; for (const k in DB.sync.alias) await Bridge.link(DB.sync.alias[k], k); }
 
   /* ---- iCloud Drive (app Mac, si activé) ---- */
-  let cloudBusy = false;
+  let cloudBusy = false, cloudAt = 0;
   async function icloud(quiet) {
     if (!Bridge.native || !DB.sync || !DB.sync.icloud || cloudBusy) return;
     cloudBusy = true;
@@ -169,7 +170,8 @@ const Sync = (() => {
       const S = DB.sync, tot = { add: 0, upd: 0, del: 0, titles: [] }; let got = false;
       for (const f of await Bridge.call('syncCloudList')) { if (S.seen[f.path] === f.at) continue; const r = merge(await readMac(f.path)); for (const k of ['add', 'upd', 'del']) tot[k] += r[k]; tot.titles.push(...r.titles); DB.sync.seen[f.path] = f.at; got = true; }
       if (got && (!quiet || tot.add + tot.upd + tot.del)) done(tot); else if (got) save();
-      if (!quiet || got || waiting()) { await packMac('icloud'); sent(); }
+      // le paquet contient les vidéos : au plus un envoi automatique toutes les dix minutes
+      if (!quiet || got || (waiting() && Date.now() - cloudAt > 6e5)) { await packMac('icloud'); cloudAt = Date.now(); sent(); }
     } catch (e) { if (!quiet) throw e; console.warn('iCloud', e); }
     finally { cloudBusy = false; }
   }

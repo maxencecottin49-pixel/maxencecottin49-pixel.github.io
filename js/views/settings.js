@@ -8,7 +8,7 @@ Views.settings = {
     const page = h('div', { class: 'page narrow' });
     page.append(h('div', { class: 'page-head' }, h('div', null, h('h1', { class: 'page-title' }, 'Réglages'), h('p', { class: 'page-sub' }, 'Ton adresse, ton calendrier, l’apparence et tes données.'))));
 
-    const section = (title, ic, color, ...children) => h('section', { class: 'panel set-sec' }, h('div', { class: 'panel-head' }, h('span', { class: 'tile sm', style: { '--tc': colorVar(color) }, html: icon(ic) }), h('h2', { class: 'sec' }, title)), ...children);
+    const section = (title, ic, color, ...children) => h('section', { class: 'panel set-sec s-' + slugify(title) }, h('div', { class: 'panel-head' }, h('span', { class: 'tile sm', style: { '--tc': colorVar(color) }, html: icon(ic) }), h('h2', { class: 'sec' }, title)), ...children);
 
     /* Apparence */
     const theme = h('div', { class: 'seg' }, ...[['dark', 'Sombre'], ['light', 'Clair']].map(([k, l]) => h('button', { class: s.theme === k ? 'on' : '', onclick: () => { s.theme = k; save(); App.applyTheme(); App.rerender(); } }, l)));
@@ -63,16 +63,17 @@ Views.settings = {
     drawKeys();
 
     /* Calendrier */
-    const calBox = h('div', { style: { width: '240px' } });
     const reminderSel = input(s, 'defaultReminder', { type: 'select', options: REMINDER_OPTS.map(([m, l]) => [String(m), l]) }, () => { s.defaultReminder = Number(s.defaultReminder); ch(); });
-    page.append(section('Calendrier', 'calendar', 'blue',
-      h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Calendrier de destination'), h('small', null, 'Les événements envoyés depuis Plateau y sont créés, avec leurs alarmes. Choisis un calendrier iCloud ou Google pour les avoir sur ton téléphone.')), calBox),
-      h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Rappel par défaut'), h('small', null, 'Proposé pour chaque nouvel événement.')), h('div', { style: { width: '200px' } }, reminderSel)),
-      h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Tout envoyer vers Calendrier'), h('small', null, `${DB.events.length} événements dans Plateau, dont ${DB.events.filter((e) => e.calUid).length} déjà synchronisés.`)), h('button', { class: 'btn sm', html: icon('sync') + 'Synchroniser', onclick: () => Views.calendar.syncMany(DB.events.filter((e) => toDate(e.end || e.start) >= new Date())) }))));
-    Bridge.call('calendars').then((cals) => {
-      if (!cals || !cals.length) { calBox.append(h('span', { class: 'muted', style: { fontSize: '13px' } }, Bridge.native ? 'Autorise l’accès à Calendrier' : 'Dans l’app : export .ics ici')); return; }
-      calBox.append(input(s, 'calendarName', { type: 'select', options: [['', 'Calendrier par défaut'], ...cals.map((c) => [c, c])] }, ch));
-    }).catch(() => calBox.append(h('span', { class: 'muted' }, 'Calendrier indisponible')));
+    const calRows = []; if (Bridge.native) {
+      const C = Cal.st.cals, W = C.filter((c) => c.write), H = new Set(s.calHide || []), lab = (c) => c.name + (C.filter((x) => x.name === c.name).length > 1 && c.src ? ' (' + c.src + ')' : '');
+      const link = h('input', { type: 'checkbox', checked: Cal.on() }); link.addEventListener('change', () => { s.calLink = link.checked; save(); if (link.checked) Cal.sync(true); App.rerender(); });
+      calRows.push(h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Relier au calendrier du Mac'), h('small', null, 'Tes dates Plateau y sont ajoutées, tes rendez-vous s’affichent dans l’agenda.')), h('label', { class: 'check' }, link, 'Relié')));
+      if (Cal.on() && W.length) { const cur = W.find((c) => c.id === s.calendarId) || W.find((c) => c.name === s.calendarName), sel = h('select', { class: 'input', 'aria-label': 'Calendrier où ajouter les dates' }, h('option', { value: '' }, 'Calendrier par défaut'), ...W.map((c) => h('option', { value: c.id, selected: cur === c }, lab(c)))); sel.addEventListener('change', () => { s.calendarId = sel.value; s.calendarName = ''; ch(); });
+        calRows.push(h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Ajouter mes dates dans'), h('small', null, 'Pour les voir sur ton iPhone, choisis un calendrier iCloud, ou Google si ce compte est aussi sur ton iPhone.')), h('div', { style: { width: '240px' } }, sel)),
+          h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Calendriers affichés')), h('div', { class: 'cal-pick' }, ...C.map((c) => { const i = h('input', { type: 'checkbox', checked: !H.has(c.id) }); i.addEventListener('change', () => { i.checked ? H.delete(c.id) : H.add(c.id); s.calHide = [...H]; ch(); Cal.sync(); }); return h('label', { class: 'check', style: { '--pc': c.color || 'var(--c-blue)' } }, i, lab(c)); })))); }
+    }
+    page.append(section('Calendrier', 'calendar', 'blue', ...calRows,
+      h('div', { class: 'set-row' }, h('span', null, h('b', null, 'Rappel par défaut'), h('small', null, 'Proposé pour chaque nouvel événement.')), h('div', { style: { width: '200px' } }, reminderSel))));
 
     /* Disque */
     if (Bridge.native) {

@@ -1,12 +1,15 @@
 /* Plateau — routeur, barre du haut, recherche, rappels */
 'use strict';
 
+/* Le P de Plateau : blanc sur noir, le creux est un bouton lecture */
+const LOGO = '<svg class="logo" viewBox="26 17 51 66" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M29 20H53a21 21 0 0 1 0 42H45V80H29ZM45 31V51L62 41Z"/></svg>';
+
 const NAV_PHONE = ['home', 'projects', 'inspi', 'savoir'];   // barre du bas sur téléphone
 
 const App = {
   route: { name: 'home', params: [] },
   routes: [
-    [/^#?\/?$/, 'home'], [/^#\/projets$/, 'projects'], [/^#\/projet\/([^/]+)(?:\/([^/]+))?$/, 'project'],
+    [/^#?\/?$/, 'home'], [/^#\/tournage(?:\/([^/]+))?$/, 'dday'], [/^#\/projets$/, 'projects'], [/^#\/projet\/([^/]+)(?:\/([^/]+))?$/, 'project'],
     [/^#\/agenda$/, 'calendar'], [/^#\/personnel$/, 'calendar'], [/^#\/materiel$/, 'gear'], [/^#\/courrier$/, 'mail'], [/^#\/claude$/, 'claude'],
     [/^#\/inspiration(?:\/([^/]+))?(?:\/([^/]+))?$/, 'inspi'], [/^#\/connaissances(?:\/([^/]+))?(?:\/([^/]+))?$/, 'savoir'], [/^#\/ranger(?:\/([^/]+))?$/, 'inbox'], [/^#\/ajouter$/, 'home'],
     [/^#\/savoir(?:\/([^/]+))?$/, 'kb'], [/^#\/ressources(?:\/([^/]+))?$/, 'res'], [/^#\/mediatheque(?:\/([^/]+))?$/, 'media'],
@@ -55,22 +58,23 @@ const App = {
 
   renderTop() {
     const top = $('#topbar'); top.innerHTML = '';
-    const active = App.route.name === 'project' ? 'projects' : App.route.name;
-    const brand = h('div', { class: 'top-spacer' });
+    const active = ['project', 'dday'].includes(App.route.name) ? 'projects' : App.route.name === 'kb' ? 'savoir' : App.route.name;
+    const back = $('#view').querySelector('.kc-back') || (App.route.name === 'project' && h('a', { href: '#/projets', html: icon('left') + 'Projets' })) || (App.route.name === 'settings' && h('a', { href: '#/', html: icon('left') + 'Accueil' }));
+    const brand = h('div', { class: 'top-spacer' }, back ? h('a', { class: 'top-back', href: back.getAttribute('href'), html: back.innerHTML }) : h('a', { class: 'top-brand', href: '#/', html: `<span class="brand-tile">${LOGO}</span>Plateau` }));
     const nav = h('nav', { class: 'navpill', 'aria-label': 'Sections' });
     const ind = h('span', { class: 'nav-ind', 'aria-hidden': 'true' });
     nav.append(ind);
     for (const m of MODULES) {
       if (m.hidden) continue;
       const home = m.id === 'home';
-      const a = h('a', { href: m.href, 'data-m': m.id, 'aria-current': active === m.id ? 'page' : null, class: (active === m.id ? 'active' : '') + (home ? ' nav-home' : ''), style: { '--mc': home ? 'var(--c-orange)' : colorVar(m.color) }, html: home ? `<span class="brand-tile">${icon('clap')}</span><span class="brand-name">Plateau</span>` : `${icon(m.icon)}<span>${esc(m.label)}</span>` });
+      const a = h('a', { href: m.href, 'data-m': m.id, 'aria-current': active === m.id ? 'page' : null, class: (active === m.id ? 'active' : '') + (home ? ' nav-home' : ''), style: { '--mc': home ? 'var(--c-orange)' : colorVar(m.color) }, html: home ? `<span class="brand-tile">${LOGO}</span><span class="brand-name">Plateau</span>` : `${icon(m.icon)}<span>${esc(m.label)}</span>` });
       if (m.id === 'claude') { const n = ClaudeTasks.attentionCount(); if (n) a.append(h('span', { class: 'chip solid', style: { '--cc': 'var(--c-violet)', height: '18px', padding: '0 6px', fontSize: '11px' } }, String(n))); }
       nav.append(a);
     }
     // téléphone : les autres sections sont rangées sous « Plus »
     const rest = MODULES.filter((m) => !m.hidden && !NAV_PHONE.includes(m.id));
     nav.append(h('button', { class: 'nav-more' + (rest.some((m) => m.id === active) || active === 'settings' ? ' active' : ''), html: icon('more') + '<span>Plus</span>', onclick: (e) => popMenu(e.currentTarget, [...rest.map((m) => ({ label: m.label, icon: m.icon, run: () => App.go(m.href) })), '-', { label: 'Réglages', icon: 'faders', run: () => App.go('#/reglages') }]) }));
-    const actions = h('div', { class: 'top-actions' },
+    const actions = h('div', { class: 'top-actions' }, ...History.buttons(),
       h('button', { class: 'btn primary sm create-btn', html: icon('plus') + '<span>Créer</span>', onclick: (e) => popMenu(e.currentTarget, [
         { label: 'Importer une vidéo ou des photos', icon: 'video', run: () => addSheet() },
         { label: 'Nouveau projet', icon: 'clap', run: () => Views.projects.create() },
@@ -79,7 +83,7 @@ const App = {
       ]) }),
       h('button', { class: 'search-trigger', onclick: Palette.open, html: `${icon('search')}<span>Rechercher</span><kbd>⌘K</kbd>` }),
       h('button', { class: 'btn icon ghost sync-btn', title: 'Synchroniser Mac et iPhone', 'aria-label': 'Synchroniser', onclick: () => Sync.sheet(), html: icon('sync') + (Sync.waiting() ? '<i></i>' : '') }),
-      h('button', { class: 'btn icon ghost', title: 'Réglages', onclick: () => App.go('#/reglages'), html: icon('faders') }));
+      h('button', { class: 'btn icon ghost set-btn', title: 'Réglages', onclick: () => App.go('#/reglages'), html: icon('faders') }));
     top.append(brand, nav, actions);
     // Pastille qui glisse vers la section active
     requestAnimationFrame(() => {
@@ -109,7 +113,7 @@ const App = {
       $('#view').append(h('div', { class: 'page' }, h('h1', { class: 'page-title' }, 'Chargement impossible'), h('p', null, e.message)));
       return;
     }
-    App.applyTheme();
+    App.applyTheme(); History.start();
     window.addEventListener('hashchange', () => { document.querySelectorAll('.menu').forEach((m) => m.remove()); App.render(); });
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); Palette.open(); }
@@ -126,7 +130,7 @@ const App = {
       if (a && Bridge.native) { e.preventDefault(); Bridge.call('openURL', { url: a.href }); }
     });
     App.render();
-    Reminders.start();
+    Reminders.start(); Cal.start();
     setInterval(async () => { if (await refreshClaudeProgress(false)) { App.renderTop(); if (App.route.name === 'claude') App.rerender(); } }, 30000);
     window.__plateauHealth = () => ({ ok: true, projects: DB.projects.length, wiki: DB.wiki.length, route: App.route.name, errors: window.__errors || [] });
   }
@@ -153,7 +157,7 @@ const Reminders = {
   digest() {
     const key = 'digest:' + isoDate(new Date());
     if (DB.notified[key]) return;
-    const today = allEvents().filter((e) => isoDate(e.start) === isoDate(new Date()));
+    const today = allEvents().filter((e) => !e.mac && isoDate(e.start) === isoDate(new Date())); // les dates du calendrier ont déjà leurs propres alertes
     if (today.length) { DB.notified[key] = 1; save(); notifyUser("Aujourd'hui", today.map((e) => `${e.allDay ? '' : fmt.time(e.start) + ' '}${e.title}`).join(' · ')); }
   }
 };

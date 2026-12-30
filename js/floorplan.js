@@ -133,6 +133,7 @@ const FloorPlan = (() => {
   function labelPos(it) {
     const t = TYPES[it.type] || {};
     if (it.type === 'text') return [0, 0.07];
+    if (it.type === 'wall') return [0, (Number(it.h) || 0.12) / 2 + 0.28]; // sous le trait
     if (t.size === 'wh') return [0, 0.07];
     if (!t.size) return [0, 0.36 * scaleOf(it) + 0.26];
     return [0, (Number(it.h) || 0.3) / 2 + 0.3];

@@ -2,7 +2,7 @@
 'use strict';
 
 const STATUSES = ['Développement', 'Pré-production', 'Tournage', 'Post-production', 'Livré'];
-const PROJECT_TYPES = ['Court-métrage', 'Clip', 'Publicité', 'Documentaire', 'Film institutionnel', 'Série / web-série', 'Captation', 'Long-métrage', 'Autre'];
+const PROJECT_TYPES = ['Court-métrage', 'Clip', 'Publicité', 'Documentaire', 'Film institutionnel', 'Série / web-série', 'Captation', 'Long-métrage', 'Capsules', 'Autre'];
 const COLORS = ['orange', 'violet', 'green', 'yellow', 'blue', 'pink', 'lime', 'sand'];
 const colorVar = (c) => `var(--c-${COLORS.includes(c) ? c : 'orange'})`;
 const EVENT_TYPES = ['Tournage', 'Deadline', 'Livraison', 'Repérage', 'Réunion', 'Casting', 'Essais', 'Montage', 'Étalonnage', 'Mixage', 'Rendu', 'Autre'];
@@ -102,10 +102,10 @@ function upgradeKB(db) {
 }
 
 const persist = debounce(async () => {
-  try { Sync.stamp(); await Bridge.call('save', { json: JSON.stringify(DB) }); setSaveState('Enregistré'); }
+  try { History.commit(); Sync.stamp(); await Bridge.call('save', { json: JSON.stringify(DB) }); setSaveState('Enregistré'); }
   catch (e) { setSaveState('Échec de l’enregistrement'); toast('Enregistrement impossible', e.message, 'err'); }
 }, 450);
-function save(project) { if (project && typeof Versioning !== 'undefined' && Versioning.guard(project)) return; if (project) project.updatedAt = new Date().toISOString(); setSaveState('Enregistrement…'); persist(); }
+function save(project) { if (project && typeof Versioning !== 'undefined' && Versioning.guard(project)) return; if (project) project.updatedAt = new Date().toISOString(); History.touch(); setSaveState('Enregistrement…'); persist(); }
 let saveStateEl = null;
 function setSaveState(t) { if (saveStateEl) saveStateEl.textContent = t; }
 
@@ -162,8 +162,12 @@ function allEvents() {
   for (const e of DB.events) out.push(Object.assign({}, e, { _project: e.projectId ? project(e.projectId) : null }));
   // livraisons des projets : affichées comme des deadlines (modifiables dans la fiche du projet)
   for (const p of DB.projects) if (p.deliveryDate && p.status !== 'Livré' && !DB.events.some((e) => e.projectId === p.id && e.type === 'Livraison')) out.push({ id: 'dl-' + p.id, virtual: true, type: 'Livraison', title: 'Livraison — ' + p.title, start: p.deliveryDate, allDay: true, projectId: p.id, _project: p });
+  if (typeof Cal !== 'undefined') out.push(...Cal.list());
   return out.sort((a, b) => toDate(a.start) - toDate(b.start));
 }
+/* Dernier jour où afficher une date : une soirée qui finit avant 6 h du matin reste sur son jour de départ */
+const evLast = (e) => { const s = isoDate(e.start), f = isoDate(e.end || e.start); if (e.allDay || f <= s) return f; const d = toDate(e.end); if (d.getHours() >= 6) return f; d.setDate(d.getDate() - 1); return isoDate(d); };
+const evColor = (e) => e._color || colorVar(e._project ? e._project.color : EVENT_COLORS[e.type] || 'sand');
 function upcomingEvents(days = 60) {
   const now = new Date(); now.setHours(0, 0, 0, 0); const lim = new Date(now.getTime() + days * 864e5);
   return allEvents().filter((e) => { const d = toDate(e.end || e.start); return d >= now && toDate(e.start) <= lim; });
@@ -183,7 +187,7 @@ function projectStats(p) {
   const extras = p.extras.length, extrasOk = p.extras.filter((x) => x.convoked).length;
   const tasks = p.tasks.length, tasksOk = p.tasks.filter((t) => t.done).length;
   const done = shot + permitsOk + gearOk + extrasOk + tasksOk, total = shots + permits + gear + extras + tasks;
-  return { shots, shot, permits, permitsOk, gear, gearOk, extras, extrasOk, tasks, tasksOk, pct: total ? Math.round((done / total) * 100) : 0, step: STATUSES.indexOf(p.status) };
+  return { shots, shot, permits, permitsOk, gear, gearOk, extras, extrasOk, tasks, tasksOk, pct: Capsules.free(p) ? Capsules.pct(p) : total ? Math.round((done / total) * 100) : 0, step: STATUSES.indexOf(p.status) };
 }
 function people() {
   const map = new Map();

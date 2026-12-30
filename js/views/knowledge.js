@@ -26,115 +26,22 @@ const KB = {
   }
 };
 
+/* Une fiche de cours, avec à côté les autres de la même famille. La liste complète est dans Connaissances. */
 Views.kb = {
-  q: '',
   render(view, [id], query) {
-    const cats = KB.cats();
-    const current = id ? DB.wiki.find((w) => w.id === id) : null;
-    const catName = current ? current.category : query.c || '';
-    const page = h('div', { class: 'page' });
-    const head = h('div', { class: 'page-head' },
-      h('div', null, h('h1', { class: 'page-title' }, 'Savoir'), h('p', { class: 'page-sub' }, `${DB.wiki.length} fiches pratiques, rangées par métier. Valeurs, méthodes et checklists à garder sous la main.`)),
-      h('div', { class: 'actions' }, h('button', { class: 'btn primary', html: icon('plus') + 'Nouvelle fiche', onclick: () => Views.kb.edit(null, catName) })));
-    page.append(head);
-
-    const side = h('aside', { class: 'kb-side' });
-    const sInput = h('input', { class: 'input', placeholder: 'Chercher : LUFS, 180°, hyperfocale…', value: Views.kb.q });
-    side.append(h('div', { class: 'search-box', style: { marginBottom: '10px' }, html: icon('search') }, sInput));
-    const catList = h('div', { class: 'kb-cats' });
-    const allItem = h('a', { class: 'list-item' + (!catName && !current ? ' on' : ''), href: '#/savoir' }, h('span', { class: 'grow' }, h('span', { class: 'title' }, 'Toutes les fiches')), h('span', { class: 'meta' }, String(DB.wiki.length)));
-    catList.append(allItem);
-    for (const c of cats) {
-      const n = DB.wiki.filter((w) => w.category === c.name).length;
-      if (!n && !(typeof KB_CATS !== 'undefined' && KB_CATS.includes(c))) continue;
-      catList.append(h('a', { class: 'list-item' + (catName === c.name ? ' on' : ''), href: '#/savoir?c=' + encodeURIComponent(c.name), html: `${KB.tile(c, 'sm')}<span class="grow"><span class="title">${esc(c.name)}</span></span><span class="meta">${n}</span>` }));
-    }
-    side.append(catList);
-
-    const main = h('div', { class: 'kb-main' });
-    const layout = h('div', { class: 'kb' }, side, main);
-    page.append(layout);
-    view.append(page);
-
-    const drawMain = () => {
-      main.innerHTML = '';
-      const q = sInput.value.trim();
-      Views.kb.q = q;
-      if (q) return main.append(Views.kb.results(q));
-      if (current) return main.append(Views.kb.article(current));
-      if (catName) return main.append(Views.kb.category(KB.cat(catName)));
-      main.append(Views.kb.home(cats));
-    };
-    sInput.addEventListener('input', debounce(drawMain, 120));
-    sInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { sInput.value = ''; drawMain(); } });
-    drawMain();
+    const w = id && DB.wiki.find((x) => x.id === id);
+    if (!w) { history.replaceState(null, '', '#/connaissances'); App.route = App.parse(); return Views.savoir.render(view, [], query); }
+    const f = Tech.get(Tech.ofCourse(w)), c = Tech.caseOf(f.id), l = Tech.courses(f.id), page = h('div', { class: 'page' });
+    const side = h('aside', { class: 'kb-side', 'aria-label': f.title }, h('a', { class: 'kc-back', href: c ? Cases.href(c) : '#/connaissances', html: icon('left') + esc(c ? c.title : 'Connaissances') }), h('div', { class: 'kb-cats' }, ...l.map((x) => h('a', { class: 'list-item' + (x === w ? ' on' : ''), href: '#/savoir/' + x.id, 'aria-current': x === w ? 'page' : null }, h('span', { class: 'grow' }, h('span', { class: 'title' }, x.title))))));
+    page.append(h('div', { class: 'kb' }, side, h('div', { class: 'kb-main' }, Views.kb.article(w, l, f)))); view.append(page);
   },
 
-  card(w) {
-    const c = KB.cat(w.category);
-    return h('a', { class: 'kb-card', href: '#/savoir/' + w.id, style: { '--kc': colorVar(c.color) }, html: `
-      <span class="kb-card-cat">${esc(c.name)}</span>
-      <b>${esc(w.title)}</b>
-      <span class="chips">${(w.tags || []).slice(0, 3).map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</span>` });
-  },
-
-  home(cats) {
-    const wrap = h('div');
-    const pinned = DB.wiki.filter((w) => w.pinned);
-    if (pinned.length) {
-      wrap.append(h('h2', { class: 'sec kb-h' }, 'Les essentiels'));
-      wrap.append(h('div', { class: 'kb-cards' }, ...pinned.map(Views.kb.card)));
-    }
-    wrap.append(h('h2', { class: 'sec kb-h' }, 'Par métier'));
-    const grid = h('div', { class: 'kb-crafts' });
-    for (const c of cats) {
-      const list = DB.wiki.filter((w) => w.category === c.name);
-      if (!list.length) continue;
-      grid.append(h('a', { class: 'kb-craft', href: '#/savoir?c=' + encodeURIComponent(c.name), style: { '--kc': colorVar(c.color) }, html: `
-        <span class="kb-craft-top">${icon(c.icon)}<span>${list.length} fiche${list.length > 1 ? 's' : ''}</span></span>
-        <b>${esc(c.name)}</b>
-        <span class="kb-craft-list">${list.slice(0, 4).map((w) => `<span>${esc(w.title)}</span>`).join('')}</span>` }));
-    }
-    wrap.append(grid);
-    return wrap;
-  },
-
-  category(c) {
-    const list = DB.wiki.filter((w) => w.category === c.name).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
-    const wrap = h('div');
-    wrap.append(h('div', { class: 'kb-cathead', style: { '--kc': colorVar(c.color) }, html: `${KB.tile(c)}<h2>${esc(c.name)}</h2>` }));
-    if (!list.length) { wrap.append(emptyState('Aucune fiche dans cette catégorie.', 'Écrire une fiche', () => Views.kb.edit(null, c.name))); return wrap; }
-    const pl = h('div', { class: 'pill-list' });
-    for (const w of list) {
-      const firstLine = String(w.body).split('\n').map((l) => l.trim()).find((l) => l && !/^[#|>-]/.test(l)) || '';
-      pl.append(h('a', { class: 'kb-row', href: '#/savoir/' + w.id, html: `<span class="grow"><b>${esc(w.title)}${w.pinned ? ` <span class="kb-pin" title="Essentiel">${icon('star')}</span>` : ''}</b><small>${esc(firstLine.replace(/\*\*/g, '').slice(0, 140))}</small></span>${icon('right')}` }));
-    }
-    wrap.append(pl);
-    return wrap;
-  },
-
-  results(q) {
-    const res = KB.search(q);
-    const wrap = h('div');
-    wrap.append(h('p', { class: 'muted', style: { margin: '0 0 12px' } }, `${res.length} fiche${res.length > 1 ? 's' : ''} pour « ${q} »`));
-    if (!res.length) { wrap.append(emptyState('Rien trouvé. Essaie un autre mot, ou écris la fiche qui manque.', 'Nouvelle fiche', () => Views.kb.edit())); return wrap; }
-    const pl = h('div', { class: 'pill-list' });
-    for (const { w, snip } of res) {
-      const c = KB.cat(w.category);
-      pl.append(h('a', { class: 'kb-row', href: '#/savoir/' + w.id, html: `${KB.tile(c, 'sm')}<span class="grow"><b>${esc(w.title)}</b><small>${esc(c.name)} — ${esc(snip)}</small></span>${icon('right')}` }));
-    }
-    wrap.append(pl);
-    return wrap;
-  },
-
-  article(w) {
-    const c = KB.cat(w.category);
-    const list = DB.wiki.filter((x) => x.category === w.category);
+  article(w, list, f) {
+    const c = { ...KB.cat(w.category), color: f.color };
     const i = list.indexOf(w), prev = list[i - 1], next = list[i + 1];
     const art = h('article', { class: 'kb-article' });
-    art.append(h('div', { class: 'crumbs', html: `<a href="#/savoir">Savoir</a>${icon('right')}<a href="#/savoir?c=${encodeURIComponent(c.name)}">${esc(c.name)}</a>` }));
     const top = h('div', { class: 'kb-art-head', style: { '--kc': colorVar(c.color) } },
-      h('div', { class: 'grow' }, h('h1', null, w.title), h('div', { class: 'chips' }, ...(w.tags || []).map((t) => h('span', { class: 'chip' }, t)))),
+      h('div', { class: 'grow' }, h('span', { class: 'kb-k' }, w.category), h('h1', null, w.title)),
       h('div', { class: 'actions' },
         h('button', { class: 'btn icon ghost' + (w.pinned ? ' on' : ''), title: w.pinned ? 'Retirer des essentiels' : 'Ajouter aux essentiels', html: icon('star'), onclick: () => { w.pinned = !w.pinned; save(); App.rerender(); } }),
         h('button', { class: 'btn icon ghost', title: 'Exporter en PDF', html: icon('printer'), onclick: () => Views.kb.exportPDF(w) }),
@@ -143,7 +50,7 @@ Views.kb = {
           { label: 'Dupliquer', icon: 'copy', run: () => { const d = Object.assign(clone(w), { id: uid('w'), title: w.title + ' (copie)', pinned: false, updatedAt: new Date().toISOString() }); DB.wiki.push(d); save(); App.go('#/savoir/' + d.id); } },
           { label: 'Copier le texte', icon: 'clipboard', run: () => navigator.clipboard.writeText(w.body).then(() => toast('Texte copié')) },
           '-',
-          { label: 'Supprimer la fiche', icon: 'trash', danger: true, run: async () => { if (await confirmBox('Supprimer cette fiche ?', `« ${w.title} » sera supprimée de ta base.`)) { DB.wiki.splice(DB.wiki.indexOf(w), 1); save(); App.go('#/savoir?c=' + encodeURIComponent(c.name)); } } }
+          { label: 'Supprimer la fiche', icon: 'trash', danger: true, run: async () => { if (await confirmBox('Supprimer cette fiche ?', `« ${w.title} » sera supprimée de ta base.`)) { DB.wiki.splice(DB.wiki.indexOf(w), 1); save(); App.go('#/connaissances'); } } }
         ]) })));
     art.append(top);
     const body = h('div', { class: 'prose', html: md(w.body, { resolveWiki: KB.byTitle }) });

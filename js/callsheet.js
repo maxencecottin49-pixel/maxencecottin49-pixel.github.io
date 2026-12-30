@@ -50,12 +50,13 @@ function callsheetNew(p, date) {
   const evs = csShootEvents(p), have = new Set((p.callsheets || []).map((c) => c.date));
   const ev = date ? evs.find((e) => isoDate(e.start) === date) : evs.find((e) => !have.has(isoDate(e.start)) && daysUntil(e.start) >= 0) || evs.find((e) => !have.has(isoDate(e.start)));
   const d = date || (ev ? isoDate(ev.start) : isoDate(new Date()));
-  const pat = ev && !ev.allDay ? csHM(ev.start) : '09:00';
+  // le début dans l'agenda est l'heure d'arrivée ; une journée entière laisse les heures à fixer
+  const rdv = !ev ? '09:00' : ev.allDay ? '' : csHM(ev.start), wrap = !ev ? '18:00' : ev.allDay ? '' : csHM(ev.end || ev.start), pat = csAdd(rdv, 60), inDay = (t) => rdv && wrap && (wrap > rdv ? t > rdv && t < wrap : t > rdv || t < wrap);
   const loc = (ev && p.locations.find((l) => l.name && (ev.location || '').toLowerCase().includes(l.name.toLowerCase()))) || p.locations[0];
   const seqs = p.sequences.filter((q) => !loc || !q.place || norm(q.place).includes(norm(loc.name).split(' ')[0]) || norm(loc.name).includes(norm(q.place))).map((q) => q.id);
   const sh = { id: uid('cs'), date: d, day: ev ? evs.indexOf(ev) + 1 : '', days: evs.length || '', label: ev ? ev.title : '',
-    rdv: csAdd(pat, -90), hmc: csAdd(pat, -75), pat, lunch: csAdd(pat, 300), wrap: ev && ev.end && !ev.allDay ? csHM(ev.end) : csAdd(pat, 600),
-    weather: '', locId: loc ? loc.id : '', address: loc ? loc.address || '' : '', meet: loc ? loc.meet || '' : '', parking: loc ? loc.access || '' : '', hospital: '',
+    rdv, hmc: csAdd(rdv, 15), pat, lunch: inDay('13:00') ? '13:00' : inDay('20:00') ? '20:00' : '', wrap,
+    weather: '', locId: loc ? loc.id : '', address: loc ? loc.address || '' : ev ? ev.location || '' : '', meet: loc ? loc.meet || '' : '', parking: loc ? loc.access || '' : '', hospital: '',
     seqs: seqs.length ? seqs : p.sequences.map((q) => q.id), cast: [], crew: [], gear: '', special: '',
     urgence: 'Urgences : 112 · SAMU : 15 · Pompiers : 18 · Police : 17', prodPhone: '', notes: '', hide: [] };
   sh.cast = csCastFor(p, sh);
@@ -90,6 +91,7 @@ Views.project.tabs.feuille = function (body, p) {
     cur ? h('div', { class: 'row' },
       h('button', { class: 'btn', html: icon('copy') + 'Dupliquer', onclick: () => { const c = Object.assign(clone(cur), { id: uid('cs'), date: '', day: '' }); p.callsheets.push(c); ch(); open(c); toast('Journée dupliquée', 'Choisis sa date'); } }),
       h('button', { class: 'btn icon ghost', title: 'Supprimer cette feuille', html: icon('trash'), onclick: async () => { if (!(await confirmBox('Supprimer cette feuille de service ?', 'Les autres journées restent.'))) return; p.callsheets = p.callsheets.filter((c) => c !== cur); ch(); open(p.callsheets[0]); } }),
+      h('button', { class: 'btn', html: icon('send') + 'Fiche récap', title: 'L’essentiel à envoyer à l’équipe', onclick: () => Recap.open({ p, c: cur, ev: csShootEvents(p).find((e) => isoDate(e.start) === cur.date) || null }) }),
       h('button', { class: 'btn', html: icon('eye') + 'Aperçu', onclick: () => Dossier.preview(p, ['feuilleService'], 'Feuille de service', { date: cur.date, sheet: cur }) }),
       h('button', { class: 'btn primary', html: icon('download') + 'PDF', onclick: async () => { try { const r = await Dossier.exportPDF(p, ['feuilleService'], 'Feuille de service', { date: cur.date, sheet: cur }); if (r) { toast('PDF prêt', r.name); Bridge.call('reveal', { path: r.path }); } } catch (e) { toast('PDF impossible', e.message, 'err'); } } })) : null);
   }

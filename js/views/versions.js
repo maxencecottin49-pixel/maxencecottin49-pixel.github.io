@@ -8,14 +8,14 @@ const Versioning = {
   who() { try { return localStorage.getItem('plateau.editor') || ''; } catch { return ''; } },
   setWho(n) { try { localStorage.setItem('plateau.editor', n); } catch { /* */ } },
   setSpace(s) { Versioning.space = s; try { localStorage.setItem('plateau.space', s); } catch { /* */ } },
-  ro() { return Versioning.space === 'projet' && /^#\/projet\//.test(location.hash); },
+  ro() { if (Versioning.space !== 'projet') return false; const c = Versioning.current(); return !!c && !Capsules.free(project(c.id)); },
   current() { const m = /^#\/projet\/([^/?]+)\/?([^/?]*)/.exec(location.hash); return m ? { id: m[1], tab: m[2] || 'apercu' } : null; },
   tabLabel(k) { const t = PROJECT_TABS.find((x) => x[0] === k); return t ? t[1] : 'Vue d’ensemble'; },
   people(p) { return [...new Set([...(DB.presence?.people || []).map((x) => x.name), ...((p && p.team) || []).map((t) => t.name)].filter(Boolean))]; },
 
   /* Appelé par save(p) : en mode Projet, une modification faite à la main est annulée ; en Éditeur, elle est notée au journal */
   guard(p) {
-    const c = Versioning.current(); if (!p || !c || c.id !== p.id) return false;
+    const c = Versioning.current(); if (!p || !c || c.id !== p.id || Capsules.free(p)) return false;
     const user = Date.now() - Versioning.lastAct < 2000;
     if (Versioning.space === 'projet') {
       if (user && Versioning.snap && Versioning.snap.id === p.id) {
@@ -143,7 +143,7 @@ const Versioning = {
     else right.append(
       h('button', { class: 'space-who', title: 'Changer de nom', onclick: async () => { if (await Versioning.pickWho(p)) App.rerender(); } }, h('span', { class: 'pr-av' }, Versioning.who().slice(0, 1).toUpperCase()), Versioning.who()),
       h('button', { class: 'btn sm primary', html: icon('layers') + 'Nouvelle version', onclick: () => Versioning.createVersion(p) }));
-    return h('div', { class: 'space-bar' + (ro ? ' ro' : ' ed') }, seg, info, right);
+    return h('div', { class: 'space-bar' + (ro ? ' ro' : ' open') }, seg, info, right);
   },
 
   /* Lecture seule : fige les champs et masque les boutons d'édition */

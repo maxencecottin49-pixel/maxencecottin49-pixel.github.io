@@ -1,7 +1,7 @@
 /* Plateau — Inspiration et Connaissances : cases, éléments, découpage en plans */
 'use strict';
 
-const CaseState = { type: '', hue: '', tab: 'videos' };
+const CaseState = { type: '', hue: '', tab: 'videos', full: new Set() }; // full : vidéos ouvertes en détails plutôt qu’en résumé
 
 function countLabel(c) { const v = c.inspirations.filter(Cases.isVideo).length, p = c.inspirations.length - v; return [v && `${v} vidéo${v > 1 ? 's' : ''}`, p && `${p} photo${p > 1 ? 's' : ''}`].filter(Boolean).join(', '); }
 
@@ -29,16 +29,16 @@ function gallery(its, tall, make) {
   const box = h('div', { class: 'gl' }), cells = its.map((it) => ({ it, el: make(it) })); box.append(...cells.map((x) => x.el)); let last = 0;
   const lay = () => {
     const W = box.clientWidth; if (!W || W === last) return; last = W;
-    const gap = W < 560 ? 5 : 8, goal = W < 560 ? tall * 0.68 : tall, all = cells.reduce((n, x) => n + arOf(x.it), 0), rows = Math.min(cells.length, Math.max(1, Math.round(all * goal / W)));
+    const gap = W < 560 ? 5 : 8, goal = W < 560 ? tall * 0.68 : tall, all = cells.reduce((n, x) => n + Cover.ar(x.it), 0), rows = Math.min(cells.length, Math.max(1, Math.round(all * goal / W)));
     box.style.gap = gap + 'px'; let sum = 0; const R = Array.from({ length: rows }, () => []);
-    for (const x of cells) { R[Math.min(rows - 1, Math.floor((sum + arOf(x.it) / 2) / all * rows))].push(x); sum += arOf(x.it); }
-    for (const row of R) { if (!row.length) continue; const n = row.reduce((k, x) => k + arOf(x.it), 0), hh = Math.min(goal * 1.7, (W - gap * (row.length - 1) - 1) / n); for (const x of row) { x.el.style.width = Math.floor(arOf(x.it) * hh * 100) / 100 + 'px'; x.el.style.height = hh + 'px'; } }
+    for (const x of cells) { R[Math.min(rows - 1, Math.floor((sum + Cover.ar(x.it) / 2) / all * rows))].push(x); sum += Cover.ar(x.it); }
+    for (const row of R) { if (!row.length) continue; const n = row.reduce((k, x) => k + Cover.ar(x.it), 0), hh = Math.min(goal * 1.7, (W - gap * (row.length - 1) - 1) / n); for (const x of row) { x.el.style.width = Math.floor(Cover.ar(x.it) * hh * 100) / 100 + 'px'; x.el.style.height = hh + 'px'; } }
   };
   const ro = new ResizeObserver(lay); ro.observe(box); requestAnimationFrame(lay);
   box._off = () => ro.disconnect(); return box;
 }
 function glCard(c, it, sel) {
-  const vid = Cases.isVideo(it), img = it.thumb ? h('img', { src: it.thumb, alt: Cases.name(it), loading: 'lazy' }) : h('div', { class: 'gl-ph', html: icon(vid ? 'video' : 'image') });
+  const vid = Cases.isVideo(it), img = it.thumb ? h('img', { src: Cover.pic(it), alt: Cases.name(it), loading: 'lazy' }) : h('div', { class: 'gl-ph', html: icon(vid ? 'video' : 'image') });
   const wait = it.job === 'todo' || it.job === 'err', o = originTag(it);
   const el = h('a', { class: 'gl-c' + (vid ? ' vid' : '') + (sel && sel.on.has(it) ? ' on' : ''), href: Cases.href(c, it), 'aria-label': Cases.name(it) }, img,
     wait ? h('span', { class: 'gl-wait' + (it.job === 'err' ? ' err' : '') }, it.job === 'err' ? 'À revoir' : Bridge.native ? 'En cours…' : 'Attend le Mac') : null,
@@ -47,7 +47,7 @@ function glCard(c, it, sel) {
     h('span', { class: 'gl-cap' }, it.title ? h('b', null, it.title) : null, o), h('i', { class: 'gl-tick', html: icon('check') }));
   if (it.thumb) sharpen(img, it);
   // survol d'une vidéo : ses plans défilent
-  const S = (it.shots || []).filter((s) => s.thumb); if (vid && S.length > 1) { let t = 0; el.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'mouse') return; let i = 0; t = setInterval(() => { img.src = S[i++ % S.length].thumb; }, 380); }); el.addEventListener('pointerleave', () => { clearInterval(t); img.src = it.thumb; }); }
+  const S = (it.shots || []).filter((s) => s.thumb); if (vid && S.length > 1) { let t = 0; el.addEventListener('pointerenter', (e) => { if (e.pointerType !== 'mouse') return; let i = 0; t = setInterval(() => { img.src = S[i++ % S.length].thumb; }, 380); }); el.addEventListener('pointerleave', () => { clearInterval(t); img.src = Cover.pic(it); }); }
   dragItems(el, () => (sel && sel.on.has(it) ? [...sel.on] : [it]));
   el.addEventListener('click', (e) => { if (!sel || !sel.active) return; e.preventDefault(); sel.on.has(it) ? sel.on.delete(it) : sel.on.add(it); el.classList.toggle('on', sel.on.has(it)); sel.draw(); });
   return el;
@@ -63,24 +63,43 @@ function chooseCase(title, cur) {
 }
 /* Accueil : une étagère par case, les images d'abord. Clic sur une image : sa fiche ; clic sur le nom : la case. */
 /* Le résultat d'un mouvement de caméra : une image de la partie « résultat », sans les bandes */
-function resultPic(it) {
-  const R = it.move && it.move.res, S = R ? (it.shots || []).filter((s) => s.thumb && (s.t + s.end) / 2 >= R.t && (s.t + s.end) / 2 < R.end) : []; if (!S.length) return null;
+const resultPic = (it) => framePic(it, 'res');
+function framePic(it, key) {
+  const R = it.move && it.move[key], S = R ? (it.shots || []).filter((s) => s.thumb && (s.t + s.end) / 2 >= R.t && (s.t + s.end) / 2 < R.end) : []; if (!S.length) return null;
   const [x, y, w, k] = R.r, p = (a, b) => (b > 0.995 ? 0 : a / (1 - b) * 100);
   return { ar: arOf(it) * w / k, css: { backgroundImage: `url(${S[S.length >> 1].thumb})`, backgroundSize: `${100 / w}% ${100 / k}%`, backgroundPosition: `${p(x, w)}% ${p(y, k)}%` } };
 }
+/* Un post : sa première image en grand, les deux suivantes à côté */
+function albumPic(its) {
+  const L = its.filter((x) => x.thumb), more = its.length - Math.min(3, L.length);
+  return h('div', { class: 'al-p n' + Math.min(3, L.length) }, ...L.slice(0, 3).map((x) => { const i = h('img', { src: Cover.pic(x), alt: '' }); sharpen(i, x); return i; }), more > 0 ? h('span', { class: 'al-n' }, '+' + more) : null);
+}
+/* Vignette d'un post ou d'une image seule, à côté des dossiers */
+function tile(c, e, sel) {
+  const { it, al } = e, its = al ? al.its : [it], vid = !al && Cases.isVideo(it), o = Cases.origin(it), wait = its.some((x) => x.job === 'err') ? 'À revoir' : its.some((x) => x.job === 'todo') ? (Bridge.native ? 'En cours…' : 'Attend le Mac') : '';
+  const name = al ? Cases.albumName(al) : Cases.name(it), el = h('a', { class: 'fo-c po-c' + (its.every((x) => sel.on.has(x)) ? ' on' : ''), href: Cases.href(c, al || it), 'aria-label': name }, h('div', { class: 'al-w' }, albumPic(its), vid && it.dur ? h('span', { class: 'gl-n' }, Math.round(it.dur) + ' s') : null, wait ? h('span', { class: 'gl-wait' }, wait) : null, its.some((x) => x.fav) ? h('span', { class: 'gl-fav', html: icon('star') }) : null, h('i', { class: 'gl-tick', html: icon('check') })),
+    h('b', null, name), h('span', { class: 'n' }, (al ? countLabel({ inspirations: its }) : vid ? 'Vidéo' : 'Photo') + (o && name !== o.name ? ', ' + o.name : '')));
+  dragItems(el, () => (its.some((x) => sel.on.has(x)) ? [...sel.on] : al ? al.all : its));
+  el.addEventListener('click', (ev) => { if (!sel.active) return; ev.preventDefault(); const on = its.every((x) => sel.on.has(x)); its.forEach((x) => (on ? sel.on.delete(x) : sel.on.add(x))); el.classList.toggle('on', !on); sel.draw(); });
+  // déposer un post sur un autre : un dossier les réunit
+  el.addEventListener('dragover', (ev) => { if (!CaseState.drag || CaseState.drag.some((x) => its.includes(x))) return; ev.preventDefault(); ev.stopPropagation(); el.classList.add('over'); }); el.addEventListener('dragleave', () => el.classList.remove('over'));
+  el.addEventListener('drop', async (ev) => { if (!el.classList.contains('over')) return; ev.preventDefault(); ev.stopPropagation(); el.classList.remove('over'); const l = CaseState.drag; CaseState.drag = null; document.body.classList.remove('moving'); const g = await Cases.askGroup(c); if (g) putItems([...its, ...l], c, g); });
+  return el;
+}
 function shelf(kind, c) {
-  const its = c.inspirations.filter((x) => x.thumb && !hidden(c, x)), cells = [], wait = c.inspirations.filter((x) => x.job === 'todo').length, more = its.length > 14;
+  const E = Cases.entries(c, c.inspirations.filter((x) => x.thumb && !hidden(c, x))), its = E.map((x) => x.it), cells = [], wait = c.inspirations.filter((x) => x.job === 'todo').length, more = its.length > 14;
   if (Montage.has(c)) cells.push(h('a', { class: 'sh-c mon', href: Cases.href(c), style: { '--ar': String(Montage.ratio(c)) }, 'aria-label': 'Montage de ' + c.title }, Montage.loop(c)));
-  for (const it of its.slice(0, 14)) {
-    const vid = Cases.isVideo(it), im = h('img', { src: it.thumb, alt: '', loading: 'lazy' }); sharpen(im, it);
-    cells.push(h('a', { class: 'sh-c', href: Cases.href(c, it), style: { '--ar': String(arOf(it)) }, 'aria-label': Cases.name(it) }, im, vid && it.dur ? h('span', { class: 'gl-n' }, Math.round(it.dur) + ' s') : null, kind === 'savoir' && it.title ? h('span', { class: 'sh-n' }, it.title) : null));
+  for (const { it, al } of E.slice(0, 14)) {
+    if (al) { cells.push(h('a', { class: 'sh-c alb', href: Cases.href(c, al), 'aria-label': 'Post de ' + Cases.albumName(al) + ', ' + al.its.length + ' images' }, albumPic(al.its), h('span', { class: 'sh-n' }, Cases.albumName(al)))); continue; }
+    const vid = Cases.isVideo(it), im = h('img', { src: Cover.pic(it), alt: '', loading: 'lazy' }); sharpen(im, it);
+    cells.push(h('a', { class: 'sh-c', href: Cases.href(c, it), style: { '--ar': String(Cover.ar(it)) }, 'aria-label': Cases.name(it) }, im, vid && it.dur ? h('span', { class: 'gl-n' }, Math.round(it.dur) + ' s') : null, it.title ? h('span', { class: 'sh-n' }, it.title) : null));
     // peu d'images : les plans de la vidéo complètent l'étagère
     if (its.length < 4 && vid && Cases.type(c, it) === 'brand') for (const s of (it.shots || []).filter((x) => x.thumb && !x.off).slice(1, 9)) cells.push(h('a', { class: 'sh-c', href: Cases.href(c, it), tabindex: '-1', 'aria-hidden': 'true', style: { '--ar': String(arOf(it)) } }, h('img', { src: s.thumb, alt: '', loading: 'lazy' })));
     const res = its.length < 6 && kind === 'savoir' && Cases.type(c, it) === 'move' && resultPic(it);
     if (res) cells.push(h('a', { class: 'sh-c res', href: Cases.href(c, it), tabindex: '-1', 'aria-hidden': 'true', style: { '--ar': String(res.ar), ...res.css } }));
     if (its.length < 6 && kind === 'savoir' && it.setup && Cases.type(c, it) !== 'move') cells.push(h('a', { class: 'sh-c plan', href: Cases.href(c, it), tabindex: '-1', 'aria-hidden': 'true', style: { '--ar': '1' }, html: Setup.mini(it) }));
   }
-  if (more) cells.push(h('a', { class: 'sh-c all', href: Cases.href(c), style: { '--ar': '.7' } }, `Voir les ${its.length}`));
+  if (more) cells.push(h('a', { class: 'sh-c all', href: Cases.href(c), style: { '--ar': '.7' } }, 'Tout voir'));
   return h('section', { class: 'sh', style: { '--cc': colorVar(c.color) } },
     h('a', { class: 'sh-h', href: Cases.href(c) }, h('i'), h('h2', null, c.title), h('span', null, countLabel(c) + (wait ? `, ${wait} en attente` : ''))), h('div', { class: 'sh-r' }, ...cells));
 }
@@ -91,30 +110,24 @@ function casesIndex(view, kind) {
     h('div', { class: 'kc-head' }, h('h1', null, K.label), h('div', { class: 'kc-acts' }, h('button', { class: 'btn ghost', onclick: mk }, 'Nouvelle case'), h('button', { class: 'btn primary', html: icon('plus') + 'Ajouter', onclick: () => addSheet('', kind) }))));
   page.append(...full.map((c) => shelf(kind, c)));
   if (bare.length) page.append(h('div', { class: 'sh-bare' }, h('span', null, full.length ? 'Encore vides' : 'Tes cases'), ...bare.map((c) => h('a', { href: Cases.href(c), style: { '--cc': colorVar(c.color) } }, h('i'), c.title))));
-  if (kind === 'savoir') page.append(h('p', { class: 'kz-foot muted' }, h('a', { href: '#/savoir' }, `Tes ${DB.wiki.length} fiches de cours`)));
   const off = Montage.watch(page); view.append(page); return dropZone(page, Cases.inbox(), off);
 }
 
-/* Fiche de connaissance : la vidéo, l'essentiel, le plan au sol */
-function lesson(c, it) {
-  const s = it.sum || {}, st = it.job === 'err' ? 'À relancer' : CaseWork.busy === it.id ? CaseWork.step : it.job === 'todo' ? (Bridge.native ? 'En attente' : 'Attend ton Mac') : '', o = originTag(it);
-  return dragItems(h('a', { class: 'le', href: Cases.href(c, it) },
-    h('div', { class: 'le-pic', style: { '--ar': String(clamp(arOf(it), 0.5, 1.4)) } }, it.thumb ? h('img', { src: it.thumb, alt: '', loading: 'lazy' }) : igThumb(), it.dur ? h('span', { class: 'gl-n' }, Math.round(it.dur) + ' s') : null, st ? h('span', { class: 'gl-wait' + (it.job === 'err' ? ' err' : '') }, st) : null),
-    h('div', { class: 'le-t' }, h('h3', null, it.title || (s.resume || '').split(/[.!?]\s/)[0].slice(0, 70) || Cases.name(it)), o, s.resume && it.title ? h('p', null, s.resume) : null, it.setup && Cases.type(c, it) !== 'move' ? h('div', { class: 'le-plan', html: Setup.mini(it) }) : null, Cases.type(c, it) === 'move' && resultPic(it) ? ((r) => h('div', { class: 'le-res', style: { '--ar': String(r.ar), ...r.css } }))(resultPic(it)) : null, h('span', { class: 'le-k' }, ...Cases.topics(c, it).slice(0, 3).map((k) => h('i', { html: icon((Kind.TYPES[k] || ['', 'video'])[1]) + esc(k === Cases.type(c, it) ? Cases.label(c, it) : Kind.TYPES[k][0]) })), it.recipe && it.recipe.name ? h('i', { html: icon('layers') + esc(it.recipe.name) }) : null))), () => [it]);
-}
-
 /* Une case */
-function caseView(view, kind, c, g) {
+function caseView(view, kind, c, g, al) {
+  if (al) return albumView(view, kind, c, al);
   const S = CaseState, n = c.inspirations.length, page = h('div', { class: 'page kz-page', style: { '--cc': colorVar(c.color) } }), V = c.inspirations.filter((x) => Cases.isVideo(x) && x.path); Cases.into = g ? { c, g: g.id } : null;
   const search = () => refSearch({ title: c.title, inspirations: [], shots: [] }, { title: 'Images pour « ' + c.title + ' »', context: c.title, folder: Cases.disk(c, 'Photos'), multi: true, onPick: (path, r) => { Cases.addItem(c, { kind: 'image', path, title: (r && r.title) || '', job: 'todo' }); App.rerender(); } });
   const here = { c, g: g ? g.id : '' }, link = () => addSheet('', kind, here);
   const add = h('button', { class: 'btn primary', html: icon('plus') + 'Ajouter', onclick: (e) => popMenu(e.currentTarget, [{ label: 'Coller un lien', icon: 'link', run: () => setTimeout(link, 30) }, { label: 'Photos et vidéos', icon: 'image', run: async () => { const l = await Cases.pick(Cases.inbox()); if (l && l.length) placeSheet(l, here); } }, ...(kind === 'inspi' ? [{ label: 'Chercher des images', icon: 'search', run: () => setTimeout(search, 30) }] : [])]) });
   const more = h('button', { class: 'btn icon ghost', title: 'Options de la case', html: icon('more'), onclick: (e) => popMenu(e.currentTarget, [
+    ...(n ? [{ label: 'Mettre dans un projet…', icon: 'clap', run: () => setTimeout(() => Savoir.send({ c: c.id }), 30) }] : []),
     ...(kind === 'inspi' && n ? [{ label: 'Transformer en projet', icon: 'clap', run: () => Cases.toProject(c, c.inspirations) }, '-'] : []),
     { label: 'Renommer', icon: 'edit', run: async () => { const v = await formModal({ title: 'Renommer la case', fields: [{ key: 'title', label: 'Nom', full: true, required: true }], values: { title: c.title } }); if (v) { c.title = v.title.trim(); save(); App.rerender(); } } },
     { label: 'Changer de couleur', icon: 'palette', run: () => { c.color = COLORS[(COLORS.indexOf(c.color) + 1) % COLORS.length]; save(); App.rerender(); } },
     '-', { label: 'Supprimer la case', icon: 'trash', danger: true, run: async () => { if (await confirmBox('Supprimer « ' + c.title + ' » ?', `${n} élément(s) et leurs notes seront effacés de Plateau. Les fichiers restent sur ton disque.`)) { DB.cases.splice(DB.cases.indexOf(c), 1); save(); App.go(CASE_KINDS[kind].href); } } }]) });
   const gmore = g && h('button', { class: 'btn icon ghost', title: 'Options du dossier', html: icon('more'), onclick: (e) => popMenu(e.currentTarget, [
+    { label: 'Mettre dans un projet…', icon: 'clap', run: () => setTimeout(() => Savoir.send({ c: c.id, g: g.id }), 30) },
     { label: 'Renommer', icon: 'edit', run: async () => { const v = await formModal({ title: 'Renommer le dossier', fields: [{ key: 'name', label: 'Nom', full: true, required: true }], values: { name: g.name } }); if (v) { g.name = v.name.trim(); save(); App.rerender(); } } },
     '-', { label: 'Défaire le dossier', icon: 'trash', danger: true, run: async () => { if (!(await confirmBox('Défaire « ' + g.name + ' » ?', 'Ses images restent dans la case, sans dossier.', 'Défaire'))) return; Cases.inGroup(c, g.id).forEach((x) => { delete x.g; }); c.groups.splice(c.groups.indexOf(g), 1); save(); App.go(Cases.href(c)); } }]) });
   const others = Cases.list(kind), swap = g ? h('h1', null, g.name) : h('button', { class: 'kc-swap', title: 'Changer de case', onclick: (e) => popMenu(e.currentTarget, others.map((x) => ({ label: x.title, icon: x === c ? 'check' : 'folder', run: () => App.go(Cases.href(x)) }))) }, h('i'), h('h1', null, c.title), others.length > 1 ? h('span', { html: icon('down') }) : null);
@@ -123,14 +136,30 @@ function caseView(view, kind, c, g) {
   if (Montage.has(c) && !g) page.append(h('div', { class: 'mo-hero' }, h('button', { class: 'mo-film', style: { '--ar': String(Montage.ratio(c)) }, title: 'Modifier le montage', onclick: () => Montage.open(c) }, Montage.loop(c)), h('div', { class: 'mo-info' }, h('h2', null, 'Montage'), h('p', null, `${c.montage.clips.length} extraits, ${Cuts.s1(Montage.dur(c))}`), h('div', { class: 'mo-strip' }, ...c.montage.clips.map((k) => h('span', { style: { flexGrow: String(k.end - k.t), backgroundImage: `url(${Montage.thumb(c, k)})`, ...((r) => r[3] < 0.95 ? { backgroundSize: `auto ${100 / r[3]}%`, backgroundPosition: `50% ${r[1] / (1 - r[3]) * 100}%` } : {})(Montage.rect(c, k)) } }))), c.montage.file && Bridge.native ? h('button', { class: 'btn sm', html: icon('folder') + 'Montrer la vidéo', onclick: () => Bridge.call('reveal', { path: c.montage.file }).catch((x) => toast('Introuvable', x.message, 'err')) }) : null)));
 
   const offM = Montage.watch(page);
-  if (!n) page.append(h('div', { class: 'kc-empty' }, h('b', null, 'Colle un lien Instagram'), h('p', null, kind === 'inspi' ? 'Fais ⌘V n’importe où sur cette page, ou glisse tes photos et tes vidéos.' : 'Fais ⌘V n’importe où sur cette page. La vidéo est écoutée, résumée, et son plan au sol est dessiné.'), h('button', { class: 'btn primary', html: icon('link') + 'Coller un lien', onclick: link })));
+  if (!n && kind === 'savoir') page.append(Tech.family(c));
+  if (!n) page.append(h('div', { class: 'kc-empty' }, h('b', null, 'Colle un lien Instagram'), h('p', null, !Bridge.native ? 'Ton Mac récupère la vidéo et ses photos à la prochaine synchro.' : kind === 'inspi' ? 'Fais ⌘V n’importe où sur cette page, ou glisse tes photos et tes vidéos.' : 'Fais ⌘V n’importe où sur cette page. La vidéo est écoutée, résumée, et son plan au sol est dessiné.'), h('button', { class: 'btn primary', html: icon('link') + 'Coller un lien', onclick: link })));
   else if (kind === 'savoir') {
     const tests = c.inspirations.flatMap((it) => (it.tests || []).map((t) => ({ it, t }))), left = tests.filter((x) => !x.t.done).length;
-    page.append(h('div', { class: 'in-bar' }, h('div', { class: 'in-tabs' }, ...[['videos', 'Vidéos', n], ['tests', 'À tester', left], ['fiche', 'Fiche mémo', 0]].map(([k, l, x]) => h('button', { class: S.tab === k ? 'on' : '', 'aria-pressed': String(S.tab === k), onclick: () => { S.tab = k; App.rerender(); } }, l, x ? h('span', null, String(x)) : null)))));
-    page.append(S.tab === 'tests' ? caseTests(c, tests) : S.tab === 'fiche' ? caseMemo(c) : h('div', { class: 'le-grid' }, ...c.inspirations.map((it) => lesson(c, it))));
+    page.append(h('div', { class: 'in-bar' }, h('div', { class: 'in-tabs' }, ...[['videos', 'Techniques', n], ['tests', 'À tester', left], ['fiche', 'Fiche mémo', 0]].map(([k, l, x]) => h('button', { class: S.tab === k ? 'on' : '', 'aria-pressed': String(S.tab === k), onclick: () => { S.tab = k; App.rerender(); } }, l, x ? h('span', null, String(x)) : null)))));
+    page.append(S.tab === 'tests' ? caseTests(c, tests) : S.tab === 'fiche' ? caseMemo(c) : g ? Tech.grid(c, Cases.inGroup(c, g.id)) : Tech.family(c));
   } else page.append(...inspiSections(c, g));
   view.append(page);
   return dropZone(page, c, () => { offM && offM(); page.querySelectorAll('.gl').forEach((g) => g._off()); });
+}
+/* Un post ouvert : toutes ses images, et de quoi le ranger */
+function albumView(view, kind, c, al) {
+  const o = Cases.origin(al.its[0]), page = h('div', { class: 'page kz-page', style: { '--cc': colorVar(c.color) } }), back = () => App.go(Cases.href(c, al.g)); Cases.into = null;
+  const more = h('button', { class: 'btn icon ghost', title: 'Options du post', html: icon('more'), onclick: (e) => popMenu(e.currentTarget, [
+    { label: 'Mettre dans un projet…', icon: 'clap', run: () => setTimeout(() => Savoir.send({ c: c.id, it: al.id }), 30) },
+    { label: 'Renommer', icon: 'edit', run: async () => { const v = await formModal({ title: 'Renommer le post', fields: [{ key: 'name', label: 'Nom', full: true, required: true }], values: { name: Cases.albumName(al) } }); if (v) { al.its.forEach((x) => { x.album = v.name.trim(); }); save(); App.rerender(); } } },
+    ...(kind === 'inspi' ? [{ label: 'Créer un projet', icon: 'clap', run: () => Cases.toProject(c, al.its) }] : []),
+    { label: 'Séparer les images', icon: 'grid', run: () => { al.its.forEach((x) => { x.solo = 1; }); save(); back(); toast('Images séparées', 'Chacune est maintenant seule dans la case.', '', { label: 'Annuler', run: () => { al.its.forEach((x) => { delete x.solo; }); save(); App.rerender(); } }); } },
+    '-', { label: 'Retirer le post', icon: 'trash', danger: true, run: async () => { if (!(await confirmBox('Retirer ce post ?', `${countLabel({ inspirations: al.its })} et leurs notes seront effacées de Plateau. Les fichiers restent sur ton disque.`, 'Retirer'))) return; c.inspirations = c.inspirations.filter((x) => !al.its.includes(x)); save(); back(); } }]) });
+  page.append(h('a', { class: 'kc-back', href: Cases.href(c, al.g), html: icon('left') + esc(al.g ? al.g.name : c.title) }),
+    h('div', { class: 'kc-head' }, h('h1', null, Cases.albumName(al)), h('div', { class: 'kc-acts' }, al.reel ? h('a', { class: 'btn', href: Cases.href(c, al.reel), html: icon('play') + 'Fiche de la vidéo' }) : null, o && o.post ? h('button', { class: 'btn', html: icon('external') + 'Voir le post', onclick: () => Bridge.call('openURL', { url: o.post }) }) : null, h('button', { class: 'btn primary', html: icon('folder') + 'Ranger ailleurs', onclick: () => placeSheet(al.all, null, (x, g) => App.go(Cases.href(x, g))) }), more)));
+  if (al.reel && al.reel.brief && al.reel.brief.lead) page.append(h('p', { class: 'bf-lead al' }, al.reel.brief.lead));
+  page.append(...inspiSections(c, null, al)); view.append(page);
+  return dropZone(page, c, () => page.querySelectorAll('.gl').forEach((g) => g._off()));
 }
 /* Glisser des fichiers ou un lien, ou coller une capture d'écran */
 function dropZone(page, c, off) {
@@ -147,23 +176,23 @@ function shuffled(list, seed) { const k = (id) => { let x = seed | 0; for (const
 const hidden = (c, it) => Cases.type(c, it) === 'photos' && c.inspirations.some((x) => x.src === it.id);
 
 /* Une case d'inspiration : tout mélangé, ou rangé en dossiers. g : dossier ouvert */
-function inspiSections(c, g) {
-  const S = CaseState, sel = { active: false, on: new Set(), draw: null }, src = g ? Cases.inGroup(c, g.id) : c.inspirations, V = src.filter(Cases.isVideo), F = src.filter((x) => !Cases.isVideo(x)), mode = g ? 'open' : c.view === 'folders' ? 'folders' : 'mix';
-  const key = c.id + (g ? g.id : ''); if (S.cid !== key) { S.cid = key; S.type = ''; S.hue = ''; } if ((S.type === 'video' && !V.length) || (S.type === 'image' && !F.length)) S.type = '';
+function inspiSections(c, g, al) {
+  const S = CaseState, sel = { active: false, on: new Set(), draw: null }, src = al ? al.its : g ? Cases.inGroup(c, g.id) : c.inspirations, V = src.filter(Cases.isVideo), F = src.filter((x) => !Cases.isVideo(x)), mode = al ? 'post' : g ? 'open' : c.view === 'mix' ? 'mix' : 'folders';
+  const key = c.id + (al ? al.id : g ? g.id : ''); if (S.cid !== key) { S.cid = key; S.type = ''; S.hue = ''; } if ((S.type === 'video' && !V.length) || (S.type === 'image' && !F.length)) S.type = '';
   const keep = (l) => l.filter((x) => (S.type !== 'fav' || x.fav) && (!S.hue || (x.colors || []).some((k) => hueOf(k) === S.hue))), hues = new Set(src.flatMap((it) => (it.colors || []).map(hueOf)));
-  const view = g ? null : h('div', { class: 'fo-sw', role: 'group', 'aria-label': 'Affichage' }, ...[['mix', 'Mélangé', 'shuffle'], ['folders', 'Dossiers', 'folder']].map(([k, l, ic]) => h('button', { class: mode === k ? 'on' : '', 'aria-pressed': String(mode === k), html: icon(ic) + l, onclick: () => { c.view = k; save(); App.rerender(); } })));
-  const pick = h('button', { class: 'btn sm ghost', html: icon('check') + 'Sélectionner', onclick: () => { sel.active = !sel.active; if (!sel.active) sel.on.clear(); wrap.classList.toggle('picking', sel.active); wrap.querySelectorAll('.gl-c.on').forEach((x) => x.classList.remove('on')); sel.draw(); } });
+  const view = g || al ? null : h('div', { class: 'fo-sw', role: 'group', 'aria-label': 'Affichage' }, ...[['folders', 'Par post', 'folder'], ['mix', 'Mélangé', 'shuffle']].map(([k, l, ic]) => h('button', { class: mode === k ? 'on' : '', 'aria-pressed': String(mode === k), html: icon(ic) + l, onclick: () => { c.view = k; save(); App.rerender(); } })));
+  const pick = h('button', { class: 'btn sm ghost', html: icon('check') + 'Sélectionner', onclick: () => { sel.active = !sel.active; if (!sel.active) sel.on.clear(); wrap.classList.toggle('picking', sel.active); wrap.querySelectorAll('.gl-c.on, .po-c.on').forEach((x) => x.classList.remove('on')); sel.draw(); } });
   const tabs = h('div', { class: 'in-bar' }, view, V.length && F.length ? h('div', { class: 'in-tabs' }, ...[['', 'Tout', 0], ['video', 'Vidéos', V.length], ['image', 'Photos', F.length], ['fav', 'Favoris', src.filter((x) => x.fav).length]].filter(([k, , n]) => !k || n).map(([k, l, n]) => h('button', { class: S.type === k ? 'on' : '', 'aria-pressed': String(S.type === k), onclick: () => { S.type = k; App.rerender(); } }, l, n ? h('span', null, String(n)) : null))) : null,
     h('span', { class: 'kz-gap' }),
     src.length > 5 ? h('span', { class: 'kz-hues' }, ...HUES.filter(([n]) => hues.has(n)).map(([n, col]) => h('button', { class: S.hue === n ? 'on' : '', title: 'Couleur : ' + n, 'aria-label': 'Filtrer par couleur ' + n, 'aria-pressed': String(S.hue === n), style: { background: col }, onclick: () => { S.hue = S.hue === n ? '' : n; App.rerender(); } }))) : null,
     mode === 'mix' && src.length > 2 ? h('button', { class: 'btn sm ghost', html: icon('shuffle') + 'Remélanger', onclick: () => { c.seed = Date.now() % 1e9; save(); App.rerender(); } }) : null, src.length ? pick : null);
   const wrap = h('div', { class: 'in-wrap' }), v = S.type === 'image' ? [] : keep(V).filter((x) => S.type === 'video' || !hidden(c, x)), f = S.type === 'video' ? [] : keep(F);
   const nocap = (it) => { const x = glCard(c, it, sel); x.classList.add('nocap'); return x; };
-  const head = (it, extra, reel) => { const o = Cases.origin(it), go = (url) => () => Bridge.call('openURL', { url }); return h('div', { class: 'po-h' }, it.title ? h('b', null, it.title) : null, o ? h('button', { class: it.title ? 'sub' : '', title: o.page ? 'Ouvrir la page Instagram' : 'Ouvrir la source', onclick: go(o.page || o.post) }, o.name) : null, h('span', null, extra), reel ? h('a', { class: 'lk', href: Cases.href(c, reel), html: icon('play') + 'Voir la vidéo' }) : null, o && o.post ? h('button', { class: 'lk', html: 'Voir le post' + icon('external'), onclick: go(o.post) }) : null); };
+  const head = (it, extra, reel) => { const o = Cases.origin(it), go = (url) => () => Bridge.call('openURL', { url }); return h('div', { class: 'po-h' }, it.title ? h('b', null, it.title) : null, o ? h('button', { class: it.title ? 'sub' : '', title: o.page ? 'Ouvrir la page Instagram' : 'Ouvrir la source', onclick: go(o.page || o.post) }, o.name) : null, h('span', null, extra), reel ? h('a', { class: 'lk', href: Cases.href(c, reel), html: icon('play') + 'Fiche de la vidéo' }) : null, o && o.post ? h('button', { class: 'lk', html: 'Voir le post' + icon('external'), onclick: go(o.post) }) : null); };
   // une source = un bloc : le nom de la page et le lien du post une seule fois, puis ses images
   const blocks = (v, f) => {
     if (v.length) wrap.append(h('div', { class: 'vd-grid' + (v.length === 1 ? ' one' : '') }, ...v.map((it) => {
-      const sh = Cases.type(c, it) === 'brand' ? (it.shots || []).filter((s) => s.thumb && !s.off) : [], card = nocap(it); card.style.cssText = `--ar:${arOf(it)}`;
+      const sh = Cases.type(c, it) === 'brand' ? (it.shots || []).filter((s) => s.thumb && !s.off) : [], card = nocap(it); card.style.cssText = `--ar:${Cover.ar(it)}`;
       return h('article', { class: 'po vd' }, head(it, (it.dur ? Math.round(it.dur) + ' s' : '') + (sh.length > 1 ? `, ${sh.length} plans` : '')), h('div', { class: 'vd-b' }, card,
         sh.length > 1 ? h('div', { class: 'vd-s' }, ...sh.map((s, i) => h('a', { href: Cases.href(c, it), style: { '--ar': String(arOf(it)) }, 'aria-label': 'Plan ' + (i + 1), onclick: () => { CaseState.seek = s.t; } }, h('img', { src: s.thumb, alt: '', loading: 'lazy' }), h('span', null, Cuts.s1(s.end - s.t))))) : it.sum && it.sum.resume ? h('p', { class: 'vd-p' }, it.sum.resume) : null)); })));
     const G = new Map(), solo = []; for (const it of f) { const k = it.of > 1 && it.post; if (k) (G.get(k) || G.set(k, []).get(k)).push(it); else solo.push(it); }
@@ -171,16 +200,16 @@ function inspiSections(c, g) {
     for (const l of G.values()) wrap.append(h('article', { class: 'po' }, head(l[0], `${l.length} photos`, l[0].src ? c.inspirations.find((x) => x.id === l[0].src) : null), gallery(l, l.length < 4 ? 420 : 330, nocap)));
     if (solo.length) wrap.append(h('article', { class: 'po' }, G.size ? h('div', { class: 'po-h' }, h('b', null, 'Autres photos')) : null, gallery(solo, solo.length < 4 ? 400 : 320, (it) => glCard(c, it, sel))));
   };
-  if (mode === 'mix') { const l = shuffled([...v, ...f], c.seed || 7); if (l.length) wrap.append(gallery(l, l.length < 5 ? 400 : 300, (it) => glCard(c, it, sel))); }
+  if (mode === 'post') { if (v.length + f.length) wrap.append(gallery([...src].filter((x) => v.includes(x) || f.includes(x)), src.length < 4 ? 420 : 330, nocap)); }
+  else if (mode === 'mix') { const l = shuffled([...v, ...f], c.seed || 7); if (l.length) wrap.append(gallery(l, l.length < 5 ? 400 : 300, (it) => glCard(c, it, sel))); }
   else if (mode === 'open') blocks(v, f);
   else {
     const gs = Cases.groups(c), free = keep(Cases.loose(c)).filter((x) => (!S.type || S.type === 'fav' || Cases.isVideo(x) === (S.type === 'video')) && (S.type === 'video' || !hidden(c, x)));
-    const pages = new Set(Cases.loose(c).map((x) => x.author).filter(Boolean));
-    wrap.append(h('div', { class: 'fo-grid' }, ...gs.map((g) => folderCard(c, g)), h('button', { class: 'fo-new', onclick: async () => { const n = await Cases.askGroup(c); if (n) App.rerender(); }, html: icon('plus') + '<b>Nouveau dossier</b>' }),
-      pages.size ? h('button', { class: 'fo-new', onclick: () => { const n = Cases.byPage(c); toast(n > 1 ? `${n} éléments rangés` : 'Rangé', 'Un dossier par page Instagram'); App.rerender(); }, html: icon('sync') + `<b>Ranger par page</b><span>${pages.size > 1 ? pages.size + ' pages' : '@' + esc(String([...pages][0]).replace(/^@/, ''))}</span>` }) : null));
-    if (free.length) wrap.append(h('article', { class: 'po' }, gs.length ? h('div', { class: 'po-h' }, h('b', null, 'Pas encore rangé'), h('span', null, 'Glisse une image sur un dossier')) : h('div', { class: 'po-h' }, h('span', null, 'Crée un dossier, puis glisse tes images dessus.')), gallery(free, 240, (it) => glCard(c, it, sel))));
+    const pages = new Set(Cases.loose(c).map((x) => x.author).filter(Boolean)), E = Cases.entries(c, free);
+    wrap.append(h('div', { class: 'fo-grid' }, ...gs.map((g) => folderCard(c, g)), ...E.map((e) => tile(c, e, sel)), h('button', { class: 'fo-new', onclick: async () => { const n = await Cases.askGroup(c); if (n) App.rerender(); }, html: icon('plus') + '<b>Nouveau dossier</b>' }),
+      pages.size > 1 ? h('button', { class: 'fo-new', onclick: () => { const n = Cases.byPage(c); toast(n > 1 ? `${n} éléments rangés` : 'Rangé', 'Un dossier par page Instagram'); App.rerender(); }, html: icon('sync') + `<b>Ranger par page</b><span>${pages.size > 1 ? pages.size + ' pages' : '@' + esc(String([...pages][0]).replace(/^@/, ''))}</span>` }) : null));
   }
-  if (!wrap.children.length) wrap.append(g && !src.length ? h('div', { class: 'kc-empty' }, h('b', null, 'Dossier vide'), h('p', null, 'Colle un lien ou glisse des photos ici : elles iront directement dans « ' + g.name + ' ».')) : h('div', { class: 'kz-empty' }, h('b', null, 'Rien avec ce filtre'), h('button', { class: 'btn sm', onclick: () => { S.type = S.hue = ''; App.rerender(); } }, 'Tout afficher')));
+  if (!wrap.children.length) wrap.append(g && !src.length ? h('div', { class: 'kc-empty' }, h('b', null, 'Dossier vide'), h('p', null, (Bridge.native ? 'Colle un lien ou glisse des photos ici : elles' : 'Touche Ajouter : les images') + ' iront directement dans « ' + g.name + ' ».')) : h('div', { class: 'kz-empty' }, h('b', null, 'Rien avec ce filtre'), h('button', { class: 'btn sm', onclick: () => { S.type = S.hue = ''; App.rerender(); } }, 'Tout afficher')));
   const bar = h('div', { class: 'in-act', hidden: true }); wrap.append(bar);
   sel.draw = () => {
     const l = [...sel.on]; bar.hidden = !sel.active; bar.innerHTML = '';
@@ -195,7 +224,7 @@ function inspiSections(c, g) {
 function putIn(c, list, g) { list.forEach((it) => { if (g) it.g = g.id; else delete it.g; }); save(); toast(g ? 'Rangé' : 'Sorti du dossier', g ? 'Dans « ' + g.name + ' »' : ''); App.rerender(); }
 /* Un dossier : quatre images, son nom ; on dépose des images dessus */
 function folderCard(c, g) {
-  const its = Cases.inGroup(c, g.id), im = its.filter((x) => x.thumb).slice(0, 4), el = h('a', { class: 'fo-c n' + im.length, href: Cases.href(c, g) }, h('div', { class: 'fo-p' }, ...im.map((x) => { const i = h('img', { src: x.thumb, alt: '', loading: 'lazy' }); sharpen(i, x); return i; }), im.length ? null : h('span', { html: icon('folder') })), h('b', null, g.name), h('span', { class: 'n' }, countLabel({ inspirations: its }) || 'Vide'));
+  const its = Cases.inGroup(c, g.id), im = its.filter((x) => x.thumb).slice(0, 4), el = h('a', { class: 'fo-c n' + im.length, href: Cases.href(c, g) }, h('div', { class: 'fo-p' }, ...im.map((x) => { const i = h('img', { src: Cover.pic(x), alt: '', loading: 'lazy' }); sharpen(i, x); return i; }), im.length ? null : h('span', { html: icon('folder') })), h('b', { html: icon('folder') + esc(g.name) }), h('span', { class: 'n' }, countLabel({ inspirations: its }) || 'Vide'));
   el.addEventListener('dragover', (e) => { if (!CaseState.drag) return; e.preventDefault(); e.stopPropagation(); el.classList.add('over'); }); el.addEventListener('dragleave', () => el.classList.remove('over'));
   el.addEventListener('drop', (e) => { if (!CaseState.drag) return; e.preventDefault(); e.stopPropagation(); const l = CaseState.drag; CaseState.drag = null; document.body.classList.remove('moving'); putItems(l, c, g); });
   return el;
@@ -238,19 +267,23 @@ function itemView(view, kind, c, it) {
   const title = h('input', { class: 'kz-title', value: it.title || '', placeholder: Cases.name(it), 'aria-label': 'Titre' });
   title.addEventListener('input', () => { it.title = title.value; save(); });
   const fav = h('button', { class: 'btn icon ghost kz-fav' + (it.fav ? ' on' : ''), title: 'Favori', 'aria-pressed': String(!!it.fav), html: icon('star'), onclick: () => { it.fav = !it.fav; save(); fav.classList.toggle('on', it.fav); fav.setAttribute('aria-pressed', String(it.fav)); } });
-  const sib = c.inspirations.filter((x) => Cases.isVideo(x) === vid && (!it.g || x.g === it.g)), at = sib.indexOf(it), hop = (d) => { const x = sib[at + d]; if (x) App.go(Cases.href(c, x)); };
+  const alb = Cases.albumOf(c, it), sib = alb ? alb.its : c.inspirations.filter((x) => Cases.isVideo(x) === vid && (!it.g || x.g === it.g) && !Cases.albumOf(c, x)), at = sib.indexOf(it), hop = (d) => { const x = sib[at + d]; if (x) App.go(Cases.href(c, x)); };
   const opts = h('button', { class: 'btn icon ghost', title: 'Options', html: icon('more'), onclick: (e) => popMenu(e.currentTarget, [
     ...(kind === 'inspi' ? [{ label: 'Créer un projet', icon: 'clap', run: () => Cases.toProject(c, [it]) }] : []),
     ...(it.url ? [{ label: 'Ouvrir l’original', icon: 'external', run: () => Bridge.call('openURL', { url: it.url }) }] : []),
     ...(Bridge.native && it.path ? [{ label: 'Montrer le fichier', icon: 'folder', run: () => Bridge.call('reveal', { path: it.path }) }] : []),
     ...(vid && T === 'photos' ? [{ label: 'Reprendre les photos', icon: 'sync', run: () => { c.inspirations = c.inspirations.filter((x) => x.src !== it.id); it.pulled = false; it.job = 'todo'; save(); CaseWork.kick(); App.rerender(); } }] : []),
     ...(vid && it.path && Bridge.native && T !== 'photos' ? [{ label: 'Refaire l’analyse', icon: 'sync', run: () => { for (const k of ['auto', 'genre', 'topics', 'sum', 'chapters', 'gear', 'stepsV', 'soft', 'anaAt']) delete it[k]; for (const k of ['recipe', 'compare', 'setup']) if (it[k] && !it[k].mine) it[k] = null; it.job = 'todo'; save(); CaseWork.kick(); App.rerender(); } }] : []),
+    ...(vid && Bridge.native ? [{ label: 'Vignette : l’image affichée', icon: 'image', run: () => Cover.choose(it, P.v ? P.v.currentTime : 0) }] : []),
+    ...(brief && kind === 'inspi' ? [{ label: 'Éditeur vidéo', icon: 'scissors', run: () => setTimeout(openEd, 30) }] : []),
     { label: 'Ranger ailleurs…', icon: 'folder', run: () => setTimeout(tidy, 30) },
+    ...(kind !== 'inbox' ? [{ label: 'Mettre dans un projet…', icon: 'clap', run: () => setTimeout(() => Savoir.send({ c: c.id, it: it.id }), 30) }] : []),
     '-', { label: 'Retirer de la case', icon: 'trash', danger: true, run: async () => { if (await Cases.remove(it)) App.go(Cases.href(c)); } }]) });
+  const resume = vid ? Brief.of(c, it) : null, brief = resume && !CaseState.full.has(it.id) ? resume : null, seg = resume ? h('span', { class: 'seg bf-seg', role: 'group', 'aria-label': 'Affichage' }, ...[['Fiche', !!brief], ['Détails', !brief]].map(([l, on]) => h('button', { class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { if (on) return; l === 'Fiche' ? CaseState.full.delete(it.id) : CaseState.full.add(it.id); App.rerender(); } }, l))) : null;
   const tidy = () => placeSheet(kind === 'inbox' ? Cases.mates(it) : [it], null, (x) => App.go(Cases.href(x, it))), openEd = () => (vid ? VideoEditor : PhotoEditor).open(c, it, P.v ? P.v.currentTime : 0);
-  page.append(h('div', { class: 'kz-ihead' }, h('a', { class: 'kc-back', href: Cases.href(c, grp), html: icon('left') + esc(grp ? grp.name : c.title) }),
+  page.append(h('div', { class: 'kz-ihead' }, h('a', { class: 'kc-back', href: Cases.href(c, alb || grp), html: icon('left') + esc(alb ? Cases.albumName(alb) : grp ? grp.name : c.title) }),
     sib.length > 1 ? h('span', { class: 'kz-hop' }, h('button', { class: 'btn icon ghost', title: 'Précédente', disabled: at < 1, html: icon('left'), onclick: () => hop(-1) }), h('span', { class: 'num' }, `${at + 1} sur ${sib.length}`), h('button', { class: 'btn icon ghost', title: 'Suivante', disabled: at >= sib.length - 1, html: icon('right'), onclick: () => hop(1) })) : null,
-    vid ? h('button', { class: 'ty', title: 'Changer le sujet et les blocs de la fiche', html: Cases.topics(c, it).map((k, i) => icon(Kind.TYPES[k][1]) + esc(i ? Kind.TYPES[k][0] : Cases.label(c, it))).join(' ') + '<em>Adapter</em>', onclick: () => Blocks.adapt(c, it) }) : null, h('span', { class: 'kz-gap' }), kind === 'inbox' ? h('button', { class: 'btn primary', html: icon('folder') + 'Ranger', onclick: tidy }) : null, fav, kind === 'inspi' ? h('button', { class: 'btn primary', html: icon('edit') + 'Éditeur', onclick: openEd }) : null, opts));
+    seg, vid && !brief ? h('button', { class: 'ty', title: 'Changer le sujet et les blocs de la fiche', html: Cases.topics(c, it).map((k, i) => icon(Kind.TYPES[k][1]) + esc(i ? Kind.TYPES[k][0] : Cases.label(c, it))).join(' ') + '<em>Adapter</em>', onclick: () => Blocks.adapt(c, it) }) : null, h('span', { class: 'kz-gap' }), ...(brief ? Brief.buttons(c, it) : []), kind === 'inbox' ? h('button', { class: 'btn primary', html: icon('folder') + 'Ranger', onclick: tidy }) : null, fav, kind === 'inspi' && !brief ? h('button', { class: 'btn primary', html: icon('edit') + 'Éditeur', onclick: openEd }) : null, opts));
   const offs = [], stage = h('div', { class: 'kz-stage', style: { '--ar': String(it.ar || (vid ? 9 / 16 : 1)) } }), side = h('div', { class: 'kz-side' });
   const P = { v: null, stopAt: 0, seek(t, end) { if (!P.v) { toast('Vidéo pas encore prête'); return; } P.stopAt = end || 0; P.v.currentTime = t + 0.02; P.v.play().catch(() => {}); if (innerWidth < 900) stage.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, onTime: [] };
   stage.append(it.thumb ? h('img', { src: it.thumb, alt: '' }) : igThumb());
@@ -280,6 +313,10 @@ function itemView(view, kind, c, it) {
   const onStep = (e) => { if (e.detail.id === it.id || !e.detail.id) drawStatus(); }, onDone = (e) => { if (e.detail.id === it.id) App.rerender(); };
   document.addEventListener('plateau:case', onStep); document.addEventListener('plateau:casedone', onDone);
 
+  if (brief) {
+    const wr = CaseState.draft && CaseState.draft.id === it.id; if (wr) page.classList.add('writing'); const F = wr ? Brief.editor(c, it, P, stage) : (kind === 'inspi' ? Brief.draw : Brief.tech)(c, it, brief, P, stage); page.append(status, F); view.append(page);
+    return () => { if (F._off) F._off(); document.removeEventListener('plateau:case', onStep); document.removeEventListener('plateau:casedone', onDone); if (P.v) { P.v.pause(); P.v.removeAttribute('src'); P.v.load(); } };
+  }
   let mv = null; const exp = Cases.explains(c, it), fiche = kind === 'savoir' || exp || (vid && !!it.blocks), B = fiche ? (vid || it.blocks ? Blocks.list(c, it) : ['plan', 'keep', 'tests']) : [];
   const left = h('div', { class: 'kz-left' }, stage);
   if (vid) left.append(h('div', { class: 'kz-acts' },
@@ -292,7 +329,7 @@ function itemView(view, kind, c, it) {
 
   const org = originTag(it, true), hero = B.find((k) => ['plan', 'recipe', 'compare', 'chapters', 'gear'].includes(k)), bare = fiche && !['plan', 'recipe'].includes(hero), more = fiche && !bare ? h('div', { class: 'kz-more' }) : side;
   // les autres images du même post (ou de la case) restent à portée de main
-  const mates = it.post && it.of > 1 ? sib.filter((x) => x.post === it.post) : sib;
+  const mates = sib;
   if (!fiche && mates.length > 1) { const st = h('div', { class: 'kz-mates' }, ...mates.slice(0, 40).map((x) => h('a', { href: Cases.href(c, x), class: x === it ? 'on' : '', 'aria-label': Cases.name(x), 'aria-current': x === it ? 'true' : null }, x.thumb ? h('img', { src: x.thumb, alt: '', loading: 'lazy' }) : null))); left.append(st); requestAnimationFrame(() => { const o = st.querySelector('.on'); if (o) st.scrollLeft = o.offsetLeft - st.clientWidth / 2 + o.clientWidth / 2; }); }
   if (T === 'move' && it.move && B.includes('move')) { /* le nom du mouvement sert de titre */ } else if (fiche) page.insertBefore(title, status); else side.append(title);
   if (org) (fiche ? left : side).append(org);
@@ -449,10 +486,10 @@ function pickFromInspiration(p, onPick) {
 }
 
 const casesRender = (kind) => ({ render(view, params) {
-  Cases.into = null; const c = params[0] && Cases.get(params[0]); if (!c || c.kind !== kind) { const a = casesIndex(view, kind), b = casesLive(); Rail.mount(view, null); return () => { a && a(); b(); }; }
+  Cases.into = null; const c = params[0] && Cases.get(params[0]); if (!c || c.kind !== kind) { const a = kind === 'savoir' ? Tech.index(view) : casesIndex(view, kind), b = casesLive(); Rail.mount(view, null); return () => { a && a(); b(); }; }
   const it = params[1] && c.inspirations.find((x) => x.id === params[1]);
   if (it) return itemView(view, kind, c, it);
-  const g = Cases.group(c, params[1]), a = caseView(view, kind, c, g); Rail.mount(view, c, g); const b = casesLive(); return () => { a && a(); b(); };
+  const g = Cases.group(c, params[1]), al = Cases.albumById(c, params[1]), a = caseView(view, kind, c, g, al); Rail.mount(view, c, g || (al && al.g)); const b = casesLive(); return () => { a && a(); b(); };
 } });
 /* Les cartes se mettent à jour pendant que le Mac travaille */
 function casesLive() {

@@ -70,7 +70,7 @@ const Mailer = {
       if (!Bridge.native) toast('Pièces jointes', 'Les dossiers PDF sont générés et joints dans l’app Plateau. Ici, imprime-les depuis le projet.');
       else for (const doc of d.docs) { const r = await Dossier.exportPDF(p, doc.sections, doc.title, doc.opts || {}); if (r) attachments.push(r.path); }
     }
-    const msg = { to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, body: d.body, attachments, fromName: s.senderName, from: s.senderEmail };
+    const msg = { to: d.to, cc: d.cc, bcc: d.bcc, subject: d.subject, body: d.body, attachments, fromName: s.senderName, from: d.from || s.senderEmail, strict: !!d.from };
     if (mode === 'direct') await Bridge.call('mailSend', msg);
     else if (mode === 'smtp') await Bridge.call('smtpSend', msg);
     else if (mode === 'gmail') { await Bridge.call('gmailWeb', msg); if (attachments.length) toast('Pense aux pièces jointes', 'Gmail web ne peut pas les recevoir automatiquement : glisse-les depuis le dossier Exports.'); }
@@ -93,7 +93,7 @@ Views.mail = {
       projectId: opts.projectId || '', templateId: tpl ? tpl.id : '',
       to: (opts.to || []).slice(), cc: (opts.cc || []).slice(), bcc: (opts.bcc || []).slice(),
       subject: tpl ? fill(tpl.subject, vars) : opts.subject || '', body: tpl ? fill(tpl.body, vars) : opts.body || '',
-      docs: (opts.attachDocs || []).slice(), files: [], after: opts.after || null, mode: DB.settings.mailMode,
+      docs: (opts.attachDocs || []).slice(), files: [], after: opts.after || null, mode: DB.settings.mailMode, from: opts.from || '',
       vars: tpl ? Object.assign({}, vars) : null, edited: {}
     };
     Views.mail.tab = 'ecrire';
@@ -182,7 +182,7 @@ Views.mail = {
         const all = [...d.to, ...d.cc, ...d.bcc];
         if (!all.length) { toast('Envoi impossible', 'Ajoute au moins un destinataire.', 'err'); return; }
         const nAtt = d.docs.length + d.files.length;
-        const ok = await confirmBox('Envoyer maintenant ?', `« ${d.subject || 'Sans objet'} » à ${all.length > 3 ? all.slice(0, 3).join(', ') + ` et ${all.length - 3} autre${all.length > 4 ? 's' : ''}` : all.join(', ')}${nAtt ? ` avec ${nAtt} pièce${nAtt > 1 ? 's' : ''} jointe${nAtt > 1 ? 's' : ''}` : ''}. Le message part tout de suite.`, 'Envoyer');
+        const ok = await confirmBox('Envoyer maintenant ?', `« ${d.subject || 'Sans objet'} » à ${all.length > 3 ? all.slice(0, 3).join(', ') + ` et ${all.length - 3} autre${all.length > 4 ? 's' : ''}` : all.join(', ')}${nAtt ? ` avec ${nAtt} pièce${nAtt > 1 ? 's' : ''} jointe${nAtt > 1 ? 's' : ''}` : ''}${d.from ? ', depuis ' + d.from : ''}. Le message part tout de suite.`, 'Envoyer');
         if (!ok) return;
       }
       sendBtn.disabled = true; const label = sendBtn.innerHTML; sendBtn.innerHTML = icon('sync') + (direct ? 'Envoi…' : 'Préparation…');
@@ -194,8 +194,11 @@ Views.mail = {
       } catch (err) { toast('Envoi impossible', err.message, 'err'); sendBtn.disabled = false; sendBtn.innerHTML = label; }
     });
 
+    const mine = Views.mail.boxes().flatMap((b) => b.emails.map((e) => [e, b.name])); let fromSel = null;
+    if (mine.length > 1 && (d.mode === 'direct' || d.mode === 'mailapp')) { const se = h('select', { class: 'input' }, ...(d.from ? [] : [h('option', { value: '' }, DB.settings.senderEmail || 'Boîte principale')]), ...mine.filter(([e]) => d.from || e !== DB.settings.senderEmail).map(([e, n]) => h('option', { value: e }, n && n !== e ? n + ' (' + e + ')' : e))); se.value = d.from || ''; se.addEventListener('change', () => { d.from = se.value; }); fromSel = field('De', se); }
     main.append(
       h('div', { class: 'row', style: { gap: '12px', marginBottom: '14px', flexWrap: 'wrap', alignItems: 'center' } }, h('div', { style: { width: '240px' } }, projSel), h('span', { class: 'spacer' }), mode),
+      fromSel,
       field('À', h('div', { class: 'row', style: { gap: '6px', alignItems: 'flex-start' } }, h('div', { class: 'grow', style: { flex: 1 } }, Mailer.recipients(d.to, 'Nom ou adresse')), h('button', { class: 'btn sm ghost', style: { marginTop: '6px' }, onclick: () => { showCc = !showCc; ccRow.style.display = showCc ? '' : 'none'; } }, 'Cc / Cci'))),
       ccRow,
       Views.mail.quickRecips(d),
@@ -209,7 +212,10 @@ Views.mail = {
 
   /* Raccourcis : toute l'équipe, les figurants, les lieux du projet choisi */
   /* ---------- Boîte de réception : lecture des mails de l'app Mail ---------- */
-  box: { list: null, at: 0, loading: false, error: '', sel: null, filter: 'tous', q: '', read: {} },
+  /* Tes boîtes : une par adresse connectée dans l'app Mail, avec ton nom et ta couleur */
+  boxes(all) { const S = DB.settings.mailBoxes || {}, C = ['blue', 'orange', 'lime', 'pink', 'violet', 'yellow']; return (Views.mail.box.acc || []).map((a, i) => ({ ...a, name: a.name || a.emails[0] || 'Boîte ' + (i + 1), color: C[i % 6], ...(S[a.id] || {}) })).filter((b) => all || !b.off); },
+  setBox(id, v) { const S = DB.settings.mailBoxes = DB.settings.mailBoxes || {}; S[id] = Object.assign(S[id] || {}, v); save(); App.rerender(); },
+  box: { acc: null, only: '', list: null, at: 0, loading: false, error: '', sel: null, filter: 'tous', q: '', read: {} },
   addrOf(from) { const m = /<([^>]+)>/.exec(from || ''); return (m ? m[1] : String(from || '')).trim().toLowerCase(); },
   nameOf(from) { const n = String(from || '').replace(/<[^>]*>/, '').replace(/"/g, '').trim(); return n || Views.mail.addrOf(from); },
   projectFor(addr) {
@@ -217,21 +223,42 @@ Views.mail = {
     for (const p of DB.projects) if ([...p.team, ...p.extras, ...p.locations].some((x) => String(x.email || '').toLowerCase() === addr)) return p;
     return null;
   },
-  async loadInbox(force) {
+  async loadInbox(force, quiet) {
     const B = Views.mail.box;
     if (B.loading || (!force && B.list && Date.now() - B.at < 120000)) return;
     B.loading = true; B.error = ''; if (Views.mail.tab === 'reception' && App.route.name === 'mail') App.rerender();
-    try { B.list = await Bridge.call('mailInbox', { limit: 80 }); B.at = Date.now(); }
-    catch (e) { B.error = /indisponible/i.test(e.message) ? 'web' : e.message; }
+    try { if (quiet && !(await Bridge.call('mailUp'))) { B.loading = false; return; } B.acc = await Bridge.call('mailAccounts').catch(() => []); B.list = await Bridge.call('mailInbox', { limit: 150 }); B.at = Date.now(); }
+    catch (e) { if (!quiet) B.error = /indisponible/i.test(e.message) ? 'web' : e.message; }
     B.loading = false;
     if (App.route.name === 'mail' && Views.mail.tab === 'reception') App.rerender();
+  },
+  /* Une pastille par boîte, « Toutes » pour les mélanger */
+  boxBar() {
+    const B = Views.mail.box, BX = Views.mail.boxes(), n = (id) => (B.list || []).filter((m) => !m.read && !B.read[m.id] && (id ? m.acc === id : BX.some((b) => b.id === m.acc) || !BX.length)).length;
+    const pick = (id) => { B.only = id; B.sel = null; App.rerender(); }, chip = (id, label, color, sub) => h('button', { class: 'mb' + (B.only === id ? ' on' : ''), style: { '--pc': color }, 'aria-pressed': String(B.only === id), onclick: () => pick(id) }, h('b', null, label), sub ? h('small', null, sub) : null, n(id) ? h('span', { class: 'num' }, String(n(id))) : null);
+    const cur = BX.find((b) => b.id === B.only) || (BX.length === 1 ? BX[0] : null);
+    return h('div', { class: 'mb-bar' }, ...(BX.length > 1 ? [chip('', 'Toutes', 'var(--text)')] : []), ...BX.map((b) => chip(BX.length > 1 ? b.id : '', b.name, colorVar(b.color), b.emails[0] !== b.name ? b.emails[0] : '')),
+      cur ? h('button', { class: 'btn icon sm ghost', title: 'Nom et couleur de cette boîte', html: icon('edit'), onclick: () => Views.mail.editBox(cur) }) : null,
+      h('button', { class: 'btn sm', html: icon('plus') + (BX.length < 2 ? 'Ajouter une 2ᵉ boîte' : 'Gérer mes boîtes'), onclick: () => Views.mail.addBox() }));
+  },
+  async editBox(b) { const v = await formModal({ title: 'Cette boîte', okLabel: 'Enregistrer', values: { name: b.name, color: b.color }, fields: [{ key: 'name', label: 'Nom', full: true }, { key: 'color', label: 'Couleur', type: 'select', full: true, options: [['blue', 'Bleu'], ['orange', 'Orange'], ['lime', 'Vert'], ['pink', 'Rose'], ['violet', 'Violet'], ['yellow', 'Jaune']] }] }); if (v) Views.mail.setBox(b.id, { name: String(v.name || '').trim() || b.name, color: v.color }); },
+  /* Ajouter une adresse : la connexion se fait dans les réglages du Mac, Plateau ne voit jamais le mot de passe */
+  /* Ajouter une boîte : la connexion se fait dans macOS, Plateau ne voit jamais le mot de passe. Il guette et l'ajoute seul */
+  addBox() {
+    const B = Views.mail.box, list = h('div', { class: 'mb-l' }), info = h('p', { class: 'muted', role: 'status' }), how = h('ol', { class: 'mb-how', hidden: true }), STEP = { outlook: ['Dans la fenêtre du Mac, touche « Ajouter un compte », puis « Microsoft Exchange ».', 'Écris ton adresse Outlook, puis « Se connecter » : la page Microsoft s’ouvre, connecte-toi.', 'Laisse « Mail » coché et termine. Plateau ajoute la boîte tout seul.'], autre: ['Dans la fenêtre du Mac, touche « Ajouter un compte » et choisis ton service (Google, Yahoo, iCloud…).', 'Connecte-toi, laisse « Mail » coché et termine. Plateau ajoute la boîte tout seul.'] };
+    const draw = () => { list.innerHTML = ''; for (const b of Views.mail.boxes(true)) { const c = h('input', { type: 'checkbox', checked: !b.off }); c.addEventListener('change', () => Views.mail.setBox(b.id, { off: !c.checked })); list.append(h('label', { class: 'check', style: { '--pc': colorVar(b.color) } }, c, h('span', null, h('b', null, b.name), h('small', null, b.emails.join(', '))))); } };
+    let had = new Set((B.acc || []).map((a) => a.id)), end = 0, kind = '', t = 0;
+    const check = async (quiet) => { if (!quiet) info.textContent = 'Je regarde…'; try { const L = await Bridge.call('mailAccounts'), nw = L.filter((a) => !had.has(a.id)); B.acc = L; if (nw.length) { end = 0; had = new Set(L.map((a) => a.id)); how.hidden = true; if (kind === 'outlook' && nw.length === 1) Views.mail.setBox(nw[0].id, { name: 'Outlook', color: 'blue' }); info.textContent = 'C’est bon : ' + nw.map((a) => a.emails[0] || a.name).join(', ') + ' est ajoutée.'; draw(); Views.mail.loadInbox(true); } else if (!quiet) info.textContent = 'Pas de nouvelle boîte pour l’instant. Vérifie que « Mail » est coché pour ce compte.'; } catch (e) { info.textContent = e.message; } };
+    const watch = () => { clearTimeout(t); t = setTimeout(async () => { if (!list.isConnected || Date.now() > end) return; await check(true); if (end) watch(); }, 6000); };
+    const go = (k) => { kind = k; how.innerHTML = ''; how.append(...STEP[k].map((x) => h('li', null, x))); how.hidden = false; info.textContent = 'J’attends ta nouvelle boîte…'; end = Date.now() + 6e5; watch(); Bridge.call('mailAddAccount').catch((e) => toast('Impossible', e.message, 'err')); };
+    draw(); modal({ title: 'Mes boîtes mail', body: h('div', null, list, h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', marginTop: '16px' } }, h('button', { class: 'btn primary', html: icon('mail') + 'Connecter Outlook', onclick: () => go('outlook') }), h('button', { class: 'btn', onclick: () => go('autre') }, 'Une autre adresse'), h('button', { class: 'btn ghost', onclick: () => check() }, 'Vérifier maintenant')), how, info) });
   },
   renderInbox(view) {
     const B = Views.mail.box;
     const page = h('div', { class: 'page' });
     page.append(h('div', { class: 'page-head' },
-      h('div', null, h('h1', { class: 'page-title' }, 'Courrier'), h('p', { class: 'page-sub' }, 'Tes derniers mails, lus depuis l’app Mail. Rien n’est modifié ni envoyé d’ici.')),
-      h('div', { class: 'actions' }, Views.mail.tabs(),
+      h('div', null, h('h1', { class: 'page-title' }, 'Courrier'), h('p', { class: 'page-sub' }, 'Tes derniers mails, lus depuis l’app Mail. Range tes expéditeurs : ceux qui saoulent sortent de ta boîte.')),
+      h('div', { class: 'actions' }, Views.mail.tabs(), B.list && B.list.length ? h('button', { class: 'btn', html: icon('sliders') + 'Trier', title: 'Classer tous mes expéditeurs', onclick: () => MailSort.sheet() }) : null,
         h('button', { class: 'btn', html: icon('sync') + (B.loading ? 'Chargement…' : 'Actualiser'), disabled: B.loading, onclick: () => Views.mail.loadInbox(true) }))));
     view.append(page);
     if (!B.list && !B.loading && !B.error) { Views.mail.loadInbox(); }
@@ -239,29 +266,31 @@ Views.mail = {
     if (B.error) { page.append(h('div', { class: 'panel' }, h('p', { class: 'rx-warn', style: { margin: 0 } }, 'Lecture impossible : ' + B.error))); return; }
     if (!B.list) { page.append(h('div', { class: 'ib-loading' }, h('span', { class: 'ib-spin' }), 'Lecture de la boîte de réception…')); return; }
 
+    page.append(Views.mail.boxBar());
+    const BX = Views.mail.boxes(), boxOf = (m) => BX.find((b) => b.id === m.acc), hidden = new Set(Views.mail.boxes(true).filter((b) => b.off).map((b) => b.id)); if (B.only && !BX.some((b) => b.id === B.only)) B.only = '';
     const listEl = h('div', { class: 'ib-list' });
     const pane = h('section', { class: 'ib-pane' });
     const q = h('input', { class: 'input', placeholder: 'Rechercher un expéditeur, un objet…', value: B.q });
-    const filt = h('div', { class: 'seg' });
-    for (const [k, l] of [['tous', 'Tous'], ['nonlus', 'Non lus'], ['projets', 'Projets']]) filt.append(h('button', { class: B.filter === k ? 'on' : '', onclick: () => { B.filter = k; draw(); [...filt.children].forEach((b, j) => b.classList.toggle('on', ['tous', 'nonlus', 'projets'][j] === k)); } }, l));
+    const mineOf = (m) => !hidden.has(m.acc) && (!B.only || m.acc === B.only), FL = { tous: ['Boîte', (m) => !MailSort.pest(m)], nonlus: ['Non lus', (m) => !MailSort.pest(m) && !MailSort.seen(m)], top: ['Importants', MailSort.top], projets: ['Projets', (m) => !!Views.mail.projectFor(Views.mail.addrOf(m.from))], bof: ['Casse-couilles', MailSort.pest] }; if (!FL[B.filter]) B.filter = 'tous';
+    const filt = h('div', { class: 'ms-f' }), chips = () => filt.replaceChildren(...Object.entries(FL).map(([k, [l, fn]]) => { const n = ['tous', 'projets'].includes(k) ? 0 : B.list.filter((m) => mineOf(m) && fn(m)).length; return h('button', { class: B.filter === k ? 'on' : '', 'aria-pressed': String(B.filter === k), onclick: () => { B.filter = k; draw(); } }, l, n ? h('span', null, String(n)) : null); }));
     const today = isoDate(new Date());
     const when = (d) => !d ? '' : isoDate(d) === today ? fmt.time(d) : fmt.dayMonth(d);
     function draw() {
-      listEl.innerHTML = '';
+      listEl.innerHTML = ''; chips();
       const words = norm(B.q).split(/\s+/).filter(Boolean);
       const L = B.list.filter((m) => {
-        if (B.filter === 'nonlus' && (m.read || B.read[m.id])) return false;
-        if (B.filter === 'projets' && !Views.mail.projectFor(Views.mail.addrOf(m.from))) return false;
+        if (!mineOf(m) || !FL[B.filter][1](m)) return false;
         return words.every((w) => norm(m.from + ' ' + m.subject).includes(w));
       });
-      if (!L.length) listEl.append(h('p', { class: 'muted', style: { padding: '14px' } }, 'Aucun message.'));
+      if (B.filter === 'bof') listEl.append(...MailSort.pests(L));
+      if (!L.length) listEl.append(h('p', { class: 'muted', style: { padding: '14px' } }, B.filter === 'bof' ? 'Personne ici. Ouvre un mail qui te saoule, puis touche « Casse-couilles ».' : B.filter === 'top' ? 'Aucun mail important.' : 'Aucun message.'));
       for (const m of L) {
         const p = Views.mail.projectFor(Views.mail.addrOf(m.from));
         const name = Views.mail.nameOf(m.from);
-        listEl.append(h('button', { class: 'ib-item' + (B.sel && B.sel.id === m.id ? ' on' : '') + (m.read || B.read[m.id] ? '' : ' unread'), onclick: () => open(m) },
-          h('span', { class: 'ib-av', style: { '--pc': p ? colorVar(p.color) : 'var(--surface-3)' } }, name.slice(0, 1).toUpperCase()),
-          h('span', { class: 'ib-main' }, h('span', { class: 'ib-row' }, h('b', null, name), h('small', null, when(m.date))), h('span', { class: 'ib-subj' }, m.subject || '(sans objet)'), p ? h('span', { class: 'ib-proj', style: { '--pc': colorVar(p.color) } }, p.title) : null),
-          m.flagged ? h('span', { class: 'ib-flag', title: 'Signalé' }) : null));
+        listEl.append(h('button', { class: 'ib-item' + (B.sel && B.sel.id === m.id && B.sel.acc === m.acc ? ' on' : '') + (m.read || B.read[m.id] ? '' : ' unread'), onclick: () => open(m) },
+          h('span', { class: 'ib-av', style: { '--pc': p ? colorVar(p.color) : boxOf(m) ? colorVar(boxOf(m).color) : 'var(--c-blue)' } }, name.slice(0, 1).toUpperCase()),
+          h('span', { class: 'ib-main' }, h('span', { class: 'ib-row' }, h('b', null, name), h('small', null, when(m.date))), h('span', { class: 'ib-subj' }, m.subject || '(sans objet)'), p || (!B.only && BX.length > 1 && boxOf(m)) ? h('span', { class: 'ib-tags' }, !B.only && BX.length > 1 && boxOf(m) ? h('span', { class: 'ib-bx', style: { '--pc': colorVar(boxOf(m).color) } }, boxOf(m).name) : null, p ? h('span', { class: 'ib-proj', style: { '--pc': colorVar(p.color) } }, p.title) : null) : null),
+          m.flagged || MailSort.of(Views.mail.addrOf(m.from)) === 'top' ? h('span', { class: 'ib-flag', title: m.flagged ? 'Signalé' : 'Expéditeur important' }) : null));
       }
     }
     async function open(m) {
@@ -272,15 +301,16 @@ Views.mail = {
       pane.append(
         h('div', { class: 'ib-head' },
           h('h2', null, m.subject || '(sans objet)'),
-          h('div', { class: 'ib-from' }, h('span', { class: 'ib-av lg', style: { '--pc': p ? colorVar(p.color) : 'var(--surface-3)' } }, Views.mail.nameOf(m.from).slice(0, 1).toUpperCase()),
+          h('div', { class: 'ib-from' }, h('span', { class: 'ib-av lg', style: { '--pc': p ? colorVar(p.color) : boxOf(m) ? colorVar(boxOf(m).color) : 'var(--c-blue)' } }, Views.mail.nameOf(m.from).slice(0, 1).toUpperCase()),
             h('div', null, h('b', null, Views.mail.nameOf(m.from)), h('small', null, Views.mail.addrOf(m.from) + (m.date ? ' · ' + fmt.dateLong(m.date) + ' ' + fmt.time(m.date) : ''))),
             p ? h('a', { class: 'ib-proj', href: '#/projet/' + p.id, style: { '--pc': colorVar(p.color) } }, p.title) : null),
           h('div', { class: 'ib-acts' },
-            h('button', { class: 'btn sm primary', html: icon('send') + 'Répondre', onclick: () => Views.mail.compose({ to: [Views.mail.addrOf(m.from)], subject: /^re\s*:/i.test(m.subject) ? m.subject : 'Re: ' + (m.subject || ''), projectId: p ? p.id : '', body: DB.settings.signature ? '\n\n' + DB.settings.signature : '' }) }),
-            h('button', { class: 'btn sm', html: icon('external') + 'Ouvrir dans Mail', onclick: () => Bridge.call('mailOpen', { id: m.id, i: m.i }).catch((e) => toast('Impossible', e.message, 'err')) }))),
+            h('button', { class: 'btn sm primary', html: icon('send') + 'Répondre', onclick: () => Views.mail.compose({ from: boxOf(m) && BX.length > 1 ? boxOf(m).emails[0] || '' : '', to: [Views.mail.addrOf(m.from)], subject: /^re\s*:/i.test(m.subject) ? m.subject : 'Re: ' + (m.subject || ''), projectId: p ? p.id : '', body: DB.settings.signature ? '\n\n' + DB.settings.signature : '' }) }),
+            ...MailSort.buttons(m),
+            h('button', { class: 'btn sm ghost', html: icon('external') + 'Ouvrir dans Mail', onclick: () => Bridge.call('mailOpen', { id: m.id, i: m.i, acc: m.acc }).catch((e) => toast('Impossible', e.message, 'err')) }))),
         body);
       try {
-        const r = await Bridge.call('mailRead', { id: m.id, i: m.i });
+        const r = await Bridge.call('mailRead', { id: m.id, i: m.i, acc: m.acc });
         if (B.sel !== m) return;
         body.innerHTML = '';
         if (r.to && r.to.length) body.append(h('p', { class: 'ib-meta' }, 'À : ' + r.to.join(', ') + (r.cc && r.cc.length ? '  ·  Cc : ' + r.cc.join(', ') : '')));
@@ -290,8 +320,9 @@ Views.mail = {
     }
     q.addEventListener('input', () => { B.q = q.value; draw(); });
     draw();
-    if (B.sel && B.list.some((m) => m.id === B.sel.id)) open(B.list.find((m) => m.id === B.sel.id));
-    else pane.append(h('div', { class: 'ib-empty', html: `${icon('mail')}<b>${B.list.length} message${B.list.length > 1 ? 's' : ''}</b><span>Choisis un mail pour le lire.</span>` }));
+    const vis = B.list.filter((m) => !hidden.has(m.acc) && (!B.only || m.acc === B.only)), cur = B.sel && vis.find((m) => m.id === B.sel.id && m.acc === B.sel.acc);
+    if (cur) open(cur);
+    else pane.append(h('div', { class: 'ib-empty', html: `${icon('mail')}<b>${vis.length} message${vis.length > 1 ? 's' : ''}</b><span>Choisis un mail pour le lire.</span>` }));
     page.append(h('div', { class: 'ib' }, h('aside', { class: 'ib-side' }, h('div', { class: 'ib-tools' }, q, filt), listEl), pane));
   },
 

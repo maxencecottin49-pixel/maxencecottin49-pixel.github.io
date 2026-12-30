@@ -134,8 +134,8 @@ const Kind = (() => {
     const ar = (p) => clamp((it.ar || 9 / 16) * p.r[2] / p.r[3], 0.3, 3);
     const pane = (key, label) => {
       const p = M[key], v = h('video', { muted: true, playsinline: true, preload: 'auto', poster: null }); v.muted = true;
-      const fr = h('div', { class: 'mv-fr' }, v), el = h('figure', { class: 'mv-p' }, fr, h('figcaption', null, label)), x = { p, v };
-      const lay = () => { el.style.setProperty('--ar', ar(p)); Object.assign(v.style, { width: 100 / p.r[2] + '%', height: 100 / p.r[3] + '%', left: -p.r[0] / p.r[2] * 100 + '%', top: -p.r[1] / p.r[3] * 100 + '%' }); }; lay(); x.lay = lay;
+      const fr = h('div', { class: 'mv-fr' }, v), still = framePic(it, key), el = h('figure', { class: 'mv-p' }, fr, h('figcaption', null, label)), x = { p, v };
+      const lay = () => { el.style.setProperty('--ar', ar(p)); Object.assign(v.style, { width: 100 / p.r[2] + '%', height: 100 / p.r[3] + '%', left: -p.r[0] / p.r[2] * 100 + '%', top: -p.r[1] / p.r[3] * 100 + '%' }); }; lay(); x.lay = lay; if (still) Object.assign(fr.style, still.css); // une image en attendant la vidéo
       // réglage : début, fin et cadre
       const strip = h('div', { class: 'mv-ed' }), track = h('div', { class: 'ed-track mv-track' }), sel = h('div', { class: 'ed-sel' }, h('i', { class: 'l', title: 'Début' }), h('i', { class: 'r', title: 'Fin' })), segs = h('div', { class: 'ed-segs' }, ...(it.shots || []).map((s) => h('div', { class: 'seg-s', style: { flexGrow: String(Math.max(0.01, s.end - s.t)), backgroundImage: s.thumb ? `url(${s.thumb})` : null } }))), D = it.dur || 1;
       const ps = () => { sel.style.left = p.t / D * 100 + '%'; sel.style.width = (p.end - p.t) / D * 100 + '%'; }; ps(); track.append(segs, sel);
@@ -150,7 +150,7 @@ const Kind = (() => {
     const again = h('button', { class: 'btn sm', html: icon('sync') + 'Reprendre au début', onclick: () => vids.forEach((x) => { x.v.currentTime = x.p.t; x.v.play().catch(() => {}); play.innerHTML = icon('pause'); }) });
     const tune = h('button', { class: 'btn sm', html: icon('edit') + 'Régler', 'aria-pressed': 'false', onclick: () => { edit = !edit; box2.classList.toggle('edit', edit); tune.setAttribute('aria-pressed', String(edit)); tune.innerHTML = icon(edit ? 'check' : 'edit') + (edit ? 'Terminé' : 'Régler'); } });
     box2.append(h('div', { class: 'mv-t' }, name, how), row, h('div', { class: 'ed-trans' }, play, sp, again, h('span', { class: 'kz-gap' }), tune));
-    Cases.src(it).then((u) => { if (dead) return; if (!u) { row.prepend(h('p', { class: 'kz-note' }, 'Vidéo introuvable : branche ton disque.')); return; } vids.forEach((x) => { x.v.src = u; x.v.addEventListener('loadedmetadata', () => { x.v.currentTime = x.p.t; x.v.play().catch(() => { play.innerHTML = icon('play'); }); }, { once: true }); }); });
+    Cases.src(it).then((u) => { if (dead) return; if (!u) { row.after(h('p', { class: 'muted' }, Bridge.native ? 'Branche ton disque pour voir le mouvement.' : 'La vidéo est sur ton Mac.')); return; } vids.forEach((x) => { x.v.src = u; x.v.addEventListener('loadedmetadata', () => { x.v.currentTime = x.p.t; x.v.play().catch(() => { play.innerHTML = icon('play'); }); }, { once: true }); }); });
     const tick = () => { if (dead || (tick.on && !box2.isConnected)) return; if (box2.isConnected) tick.on = true; for (const { v, p } of vids) if (!v.paused && (v.currentTime >= p.end - 0.04 || v.currentTime < p.t - 0.3 || v.ended)) { v.currentTime = p.t; v.play().catch(() => {}); } requestAnimationFrame(tick); }; tick();
     box2._off = () => { dead = true; vids.forEach(({ v }) => { v.pause(); v.removeAttribute('src'); v.load(); }); };
     return box2;
